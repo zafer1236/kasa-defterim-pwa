@@ -225,6 +225,20 @@
     .list-btn { width: 100%; text-align: left; padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .empty { padding: 28px 18px; text-align: center; }
     .storage-warn { display: none; background: rgba(217,119,6,0.14); border: 1px solid rgba(217,119,6,0.4); border-radius: 14px; padding: 10px 12px; font-size: 12px; }
+    .hero-gold {
+      background: linear-gradient(135deg, #784808 0%, #b47312 55%, #d69828 100%);
+      color: #ffffff; border-radius: 24px; padding: 20px;
+      box-shadow: 0 10px 24px rgba(180,115,18,0.25);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .btn-gold {
+      background: rgba(217,119,6,0.15); color: #b45309; font-weight: 800; font-size: 12px;
+      padding: 7px 10px; border-radius: 11px; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .btn-gold.active { background: #b47312; color: #fff; }
+    @media (prefers-color-scheme: dark) {
+      html:not(.light) .btn-gold:not(.active) { color: #fbbf24; background: rgba(251,191,36,0.16); }
+    }
   </style>
 </head>
 <body>
@@ -240,6 +254,7 @@
         <h1 id="header-title">Kasa Defterim</h1>
       </div>
       <div class="top-actions">
+        <button id="btn-gold-top" class="btn-gold" onclick="switchTab('gold')" title="Altın & Bilezik">🪙 Altın</button>
         <button class="icon-btn" onclick="openRecurringModal()" title="Sabit Ödemeler">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
         </button>
@@ -341,6 +356,31 @@
       { id: 'a_card', name: 'Kredi Kartı', type: 'credit_card', initialBalance: 0, color: '#7c3aed' }
     ];
 
+    const GOLD_TYPES = [
+      { id: 'gram24', label: 'Gram Altın (24 Ayar)', shortLabel: '24A Gram', unit: 'gr', unitLabel: 'Gram', gramsPerUnit: 1.0, purity: 0.995, ratioFrom24: 1.0 },
+      { id: 'bilezik22', label: '22 Ayar Bilezik / Takı', shortLabel: '22A Bilezik', unit: 'gr', unitLabel: 'Gram', gramsPerUnit: 1.0, purity: 0.916, ratioFrom24: 0.916 },
+      { id: 'ceyrek', label: 'Çeyrek Altın', shortLabel: 'Çeyrek', unit: 'adet', unitLabel: 'Adet', gramsPerUnit: 1.75, purity: 0.916, ratioFrom24: 1.63 },
+      { id: 'yarim', label: 'Yarım Altın', shortLabel: 'Yarım', unit: 'adet', unitLabel: 'Adet', gramsPerUnit: 3.50, purity: 0.916, ratioFrom24: 3.26 },
+      { id: 'tam', label: 'Tam Altın (Ziynet)', shortLabel: 'Tam', unit: 'adet', unitLabel: 'Adet', gramsPerUnit: 7.00, purity: 0.916, ratioFrom24: 6.52 },
+      { id: 'ata', label: 'Ata / Cumhuriyet Altını', shortLabel: 'Ata', unit: 'adet', unitLabel: 'Adet', gramsPerUnit: 7.216, purity: 0.916, ratioFrom24: 6.72 },
+      { id: 'ayar18', label: '18 Ayar Takı / Altın', shortLabel: '18A Takı', unit: 'gr', unitLabel: 'Gram', gramsPerUnit: 1.0, purity: 0.750, ratioFrom24: 0.750 },
+      { id: 'ayar14', label: '14 Ayar Takı / Altın', shortLabel: '14A Takı', unit: 'gr', unitLabel: 'Gram', gramsPerUnit: 1.0, purity: 0.585, ratioFrom24: 0.585 },
+      { id: 'gumus', label: 'Gümüş (Gram)', shortLabel: 'Gümüş', unit: 'gr', unitLabel: 'Gram', gramsPerUnit: 1.0, purity: 0, ratioFrom24: 0 }
+    ];
+
+    const DEFAULT_GOLD_PRICES = {
+      gram24: 0,
+      bilezik22: 0,
+      ceyrek: 0,
+      yarim: 0,
+      tam: 0,
+      ata: 0,
+      ayar18: 0,
+      ayar14: 0,
+      gumus: 0,
+      updatedAt: null
+    };
+
     let storageAvailable = true;
     function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
@@ -358,6 +398,8 @@
             debts: Array.isArray(p.debts) ? p.debts : [],
             recurring: Array.isArray(p.recurring) ? p.recurring : [],
             budgets: Array.isArray(p.budgets) ? p.budgets : [],
+            goldItems: Array.isArray(p.goldItems) ? p.goldItems : [],
+            goldPrices: Object.assign(clone(DEFAULT_GOLD_PRICES), p.goldPrices || {}),
             settings: {
               currency: (p.settings && p.settings.currency) || '₺',
               hideAmounts: !!(p.settings && p.settings.hideAmounts),
@@ -372,6 +414,8 @@
         accounts: clone(DEFAULT_ACCOUNTS),
         categories: clone(DEFAULT_CATEGORIES),
         transactions: [], debts: [], recurring: [], budgets: [],
+        goldItems: [],
+        goldPrices: clone(DEFAULT_GOLD_PRICES),
         settings: { currency: '₺', hideAmounts: false, pinHash: null }
       };
     }
@@ -520,10 +564,65 @@
     function switchTab(tab) { ui.tab = tab; render(); window.scrollTo(0, 0); }
     function toggleHideAmounts() { state.settings.hideAmounts = !state.settings.hideAmounts; saveState(); render(); }
 
+    function goldTypeById(id) { return GOLD_TYPES.find(g => g.id === id) || GOLD_TYPES[0]; }
+    function goldUnitPrice(typeId) {
+      const p = Number((state.goldPrices && state.goldPrices[typeId]) || 0);
+      if (p > 0) return p;
+      const g24 = Number((state.goldPrices && state.goldPrices.gram24) || 0);
+      const t = goldTypeById(typeId);
+      if (g24 > 0 && t.ratioFrom24 > 0) return g24 * t.ratioFrom24;
+      return 0;
+    }
+    function goldItemUnits(item) {
+      const t = goldTypeById(item.typeId);
+      if (t.unit === 'gr') return Number(item.grams || 0) * Number(item.count || 1);
+      return Number(item.count || 0);
+    }
+    function goldItemTotalGrams(item) {
+      const t = goldTypeById(item.typeId);
+      if (t.unit === 'gr') return Number(item.grams || 0) * Number(item.count || 1);
+      return Number(item.count || 0) * t.gramsPerUnit;
+    }
+    function goldItemPureGrams(item) {
+      const t = goldTypeById(item.typeId);
+      return goldItemTotalGrams(item) * t.purity;
+    }
+    function goldItemCurrentValue(item) {
+      return goldItemUnits(item) * goldUnitPrice(item.typeId);
+    }
+    function goldItemCost(item) {
+      const buy = Number(item.buyUnitPrice || 0);
+      return buy > 0 ? goldItemUnits(item) * buy : 0;
+    }
+    function goldPortfolioSummary() {
+      let totalValue = 0, totalCost = 0, costedValue = 0, totalGrams = 0, pureGrams = 0;
+      for (const item of (state.goldItems || [])) {
+        const val = goldItemCurrentValue(item);
+        const cost = goldItemCost(item);
+        totalValue += val;
+        if (item.typeId !== 'gumus') {
+          totalGrams += goldItemTotalGrams(item);
+          pureGrams += goldItemPureGrams(item);
+        }
+        if (cost > 0) {
+          totalCost += cost;
+          costedValue += val;
+        }
+      }
+      const profit = totalCost > 0 ? (costedValue - totalCost) : null;
+      const profitPct = totalCost > 0 ? ((costedValue - totalCost) / totalCost) * 100 : null;
+      return { totalValue, totalCost, profit, profitPct, totalGrams, pureGrams };
+    }
+    function fmtGrams(g) {
+      return Number(g || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' gr';
+    }
+
     function render() {
-      const titles = { home: 'Kasa Defterim', tx: 'Kasa Defteri', debts: 'Borç & Alacak', reports: 'Raporlar & Bütçe', settings: 'Hesaplar & Ayarlar' };
+      const titles = { home: 'Kasa Defterim', tx: 'Kasa Defteri', debts: 'Borç & Alacak', reports: 'Raporlar & Bütçe', settings: 'Hesaplar & Ayarlar', gold: 'Altın & Bilezik' };
       document.getElementById('header-title').textContent = titles[ui.tab] || 'Kasa Defterim';
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
+      const goldBtn = document.getElementById('btn-gold-top');
+      if (goldBtn) goldBtn.classList.toggle('active', ui.tab === 'gold');
 
       const eye = document.getElementById('icon-eye');
       eye.innerHTML = state.settings.hideAmounts
@@ -536,6 +635,7 @@
       else if (ui.tab === 'debts') main.innerHTML = renderDebts();
       else if (ui.tab === 'reports') main.innerHTML = renderReports();
       else if (ui.tab === 'settings') main.innerHTML = renderSettings();
+      else if (ui.tab === 'gold') main.innerHTML = renderGold();
     }
 
     function renderTxRow(tx, showDate) {
@@ -564,6 +664,7 @@
       const now = new Date();
       const tot = monthlyTotals(now);
       const net = totalNetBalance();
+      const goldSum = goldPortfolioSummary();
       const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
       const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
       const urgent = state.debts.filter(d => !d.isSettled && d.dueDate && daysUntil(d.dueDate) <= 7);
@@ -580,6 +681,8 @@
             <span class="hero-pill">${fmtMonthYear(now)}</span>
           </div>
           <div class="hero-amount">${fmtMoney(net)}</div>
+          ${(state.goldItems && state.goldItems.length) ? `
+            <div class="xs" style="opacity:.92;margin-top:-6px;">Altın dahil toplam varlık: <strong>${fmtMoney(net + goldSum.totalValue)}</strong></div>` : ''}
           <div class="hero-stats">
             <div class="hero-stat">
               <div class="hero-stat-lbl">Bu Ay Gelir</div>
@@ -596,8 +699,27 @@
           <button class="quick-btn" onclick="openTxModal('income')"><span class="quick-ico" style="background:rgba(22,163,74,.14);color:#16a34a;">+</span><span class="quick-lbl">Gelir</span></button>
           <button class="quick-btn" onclick="openTxModal('expense')"><span class="quick-ico" style="background:rgba(220,38,38,.14);color:#dc2626;">−</span><span class="quick-lbl">Gider</span></button>
           <button class="quick-btn" onclick="openTxModal('transfer')"><span class="quick-ico" style="background:rgba(37,99,235,.14);color:#2563eb;">⇄</span><span class="quick-lbl">Transfer</span></button>
-          <button class="quick-btn" onclick="openDebtModal()"><span class="quick-ico" style="background:rgba(217,119,6,.14);color:#d97706;">🤝</span><span class="quick-lbl">Borç</span></button>
+          <button class="quick-btn" onclick="switchTab('gold')"><span class="quick-ico" style="background:rgba(217,119,6,.16);color:#b45309;">🪙</span><span class="quick-lbl">Altın</span></button>
         </section>
+
+        <!-- Gold Portfolio Mini Banner -->
+        <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(217,119,6,0.38);" onclick="switchTab('gold')">
+          <div class="row grow">
+            <div class="tx-badge" style="background:rgba(217,119,6,0.16);color:#b45309;font-size:19px;">🪙</div>
+            <div class="grow">
+              <div class="bold">Altın & Bilezik Portföyüm</div>
+              <div class="xs muted truncate">
+                ${(state.goldItems && state.goldItems.length)
+                  ? (fmtGrams(goldSum.totalGrams) + ' (' + fmtGrams(goldSum.pureGrams) + ' has)' + (goldSum.profit !== null ? (' • ' + (goldSum.profit >= 0 ? '+' : '') + goldSum.profitPct.toFixed(1) + '%') : ''))
+                  : 'Gram, çeyrek, bilezik ekle ve güncel fiyat gir'}
+              </div>
+            </div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div class="extrabold tabular amber" style="font-size:14px;">${fmtMoney(goldSum.totalValue)}</div>
+            <div class="xs muted">Aç ›</div>
+          </div>
+        </button>
 
         <section class="col">
           <div class="row-between">
@@ -896,8 +1018,9 @@
           </div>
         </div>
         <div class="col">
-          <h2 class="sec-title">Planlama & Bütçe</h2>
+          <h2 class="sec-title">Planlama & Varlıklar</h2>
           <div class="card divide">
+            <button class="list-btn" onclick="switchTab('gold')"><div><div class="bold">🪙 Altın & Bilezik Portföyü</div><div class="xs muted">${(state.goldItems && state.goldItems.length) ? state.goldItems.length + ' kayıt • ' + fmtMoney(goldPortfolioSummary().totalValue) : 'Gram, çeyrek, bilezik ve güncel fiyatlar'}</div></div><span class="bold">›</span></button>
             <button class="list-btn" onclick="openRecurringModal()"><div><div class="bold">Sabit Ödemeler & Abonelikler</div><div class="xs muted">${state.recurring.length ? state.recurring.filter(r => r.active).length + ' aktif kayıt' : 'Kira, fatura, abonelik, maaş tanımla'}</div></div><span class="bold">›</span></button>
             <button class="list-btn" onclick="openBudgetModal()"><div><div class="bold">Aylık Bütçe Limiti Ekle</div><div class="xs muted">${state.budgets.length ? state.budgets.length + ' tanımlı limit' : 'Genel veya kategori bazlı sınır'}</div></div><span class="bold">›</span></button>
           </div>
@@ -905,10 +1028,11 @@
         <div class="col">
           <h2 class="sec-title">Yedekleme & Dışa Aktarma</h2>
           <div class="card divide">
-            <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, işlem, borç ve bütçeler</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
+            <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, işlem, borç, bütçe ve altınlar</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
             <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Kayıtlı yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
             <button class="list-btn" onclick="exportTransactionsCsv()"><div><div class="bold">İşlemleri CSV (Excel) İndir</div><div class="xs muted">Türkçe Excel uyumlu tablo</div></div><span class="xs extrabold green">CSV</span></button>
             <button class="list-btn" onclick="exportDebtsCsv()"><div><div class="bold">Borç & Alacakları CSV İndir</div><div class="xs muted">Kişi bazlı vade ve kalan raporu</div></div><span class="xs extrabold amber">CSV</span></button>
+            <button class="list-btn" onclick="exportGoldCsv()"><div><div class="bold">Altın & Bilezikleri CSV İndir</div><div class="xs muted">Gram, adet, güncel değer ve kâr/zarar</div></div><span class="xs extrabold amber">CSV</span></button>
           </div>
         </div>
         <div class="col">
@@ -922,9 +1046,13 @@
               <div class="field-lbl">Para Birimi</div>
               <div class="row">${['₺','$','€','£'].map(s => `<button class="chip ${state.settings.currency === s ? 'active' : ''}" onclick="state.settings.currency='${s}';saveState();render()">${s}</button>`).join('')}</div>
             </div>
+            <div style="border-top:1px solid var(--border,rgba(127,127,127,0.18));padding-top:12px;" class="row-between">
+              <div><div class="bold">Uygulama Sürümü (v2.0)</div><div class="xs muted">Verileriniz silinmeden yeni güncellemeleri al</div></div>
+              <button class="chip" onclick="checkAppUpdate()">Güncelle</button>
+            </div>
           </div>
         </div>
-        <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim • %100 Yerel & Çevrimdışı (sıfır dış bağımlılık)</div>`;
+        <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim v2.0 • %100 Yerel & Çevrimdışı</div>`;
     }
 
     function showModal(html) { document.getElementById('modal-panel').innerHTML = html; document.getElementById('modal-root').classList.add('open'); }
@@ -1275,6 +1403,350 @@
       toast('Borç/Alacak CSV olarak indirildi.');
     }
 
+    // ---- Gold & Jewelry Tracker ----
+    function renderGold() {
+      const sum = goldPortfolioSummary();
+      const items = state.goldItems || [];
+      const hasAnyPrice = GOLD_TYPES.some(t => goldUnitPrice(t.id) > 0);
+      const updated = state.goldPrices && state.goldPrices.updatedAt ? fmtDateShort(state.goldPrices.updatedAt) : 'Henüz girilmedi';
+
+      return `
+        <section class="hero-gold">
+          <div class="hero-top">
+            <span style="opacity:.9;font-weight:700;">Toplam Altın & Birikim Değeri</span>
+            <span class="hero-pill">${items.length} kayıt</span>
+          </div>
+          <div class="hero-amount">${fmtMoney(sum.totalValue)}</div>
+          <div class="hero-stats">
+            <div class="hero-stat">
+              <div class="hero-stat-lbl">Toplam Gram (Brüt / Has)</div>
+              <div class="hero-stat-val">${fmtGrams(sum.totalGrams)} <span style="opacity:.82;font-size:11px;">(${fmtGrams(sum.pureGrams)} has)</span></div>
+            </div>
+            <div class="hero-stat">
+              <div class="hero-stat-lbl">Tahmini Kâr / Zarar</div>
+              <div class="hero-stat-val" style="color:${sum.profit === null ? '#fef3c7' : (sum.profit >= 0 ? '#bbf7d0' : '#fecaca')};">
+                ${sum.profit === null ? 'Alış fiyatı yok' : (fmtMoney(sum.profit, { showPlus: true }) + ' (' + (sum.profitPct >= 0 ? '+' : '') + sum.profitPct.toFixed(1) + '%)')}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="grid-2">
+          <button class="btn-primary full" style="background:#b47312;" onclick="openGoldItemModal()">+ Altın / Bilezik Ekle</button>
+          <button class="btn-primary full" onclick="openGoldPricesModal()">₺ Güncel Fiyatları Gir</button>
+        </div>
+
+        ${!hasAnyPrice ? `
+          <button class="alert-box alert-amber row-between" onclick="openGoldPricesModal()">
+            <div class="grow">
+              <div class="xs extrabold amber">Güncel altın fiyatlarını henüz girmediniz</div>
+              <div class="xs muted" style="margin-top:2px;">24 ayar gram fiyatını yazıp tek tuşla çeyrek, yarım, tam ve 22 ayar bilezik fiyatlarını otomatik hesaplayabilirsiniz.</div>
+            </div>
+            <span class="bold">›</span>
+          </button>` : ''}
+
+        <!-- Current Price Board -->
+        <div class="card card-pad col" style="gap:10px;">
+          <div class="row-between">
+            <div>
+              <h2 class="sec-title">Güncel Altın Fiyatları</h2>
+              <div class="xs muted">Son güncelleme: ${updated}</div>
+            </div>
+            <button class="btn-link" onclick="openGoldPricesModal()">Düzenle</button>
+          </div>
+          <div class="grid-2">
+            ${GOLD_TYPES.slice(0, 6).map(t => {
+              const p = goldUnitPrice(t.id);
+              const isCustom = Number((state.goldPrices && state.goldPrices[t.id]) || 0) > 0;
+              return `
+                <button onclick="openGoldPricesModal()" style="text-align:left;background:var(--content,rgba(127,127,127,0.08));border-radius:13px;padding:9px 11px;">
+                  <div class="xs muted truncate">${t.shortLabel}${!isCustom && p > 0 ? ' (oto)' : ''}</div>
+                  <div class="bold tabular" style="margin-top:2px;">${p > 0 ? fmtMoney(p, { forceShow: true }) : '—'}</div>
+                </button>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Gold Holdings List -->
+        <div class="col" style="gap:8px;">
+          <div class="row-between">
+            <h2 class="sec-title">Altın & Bilezik Varlıklarım</h2>
+            ${items.length ? '<button class="btn-link" onclick="exportGoldCsv()">CSV İndir</button>' : ''}
+          </div>
+          ${items.length ? items.map(item => {
+            const t = goldTypeById(item.typeId);
+            const curVal = goldItemCurrentValue(item);
+            const cost = goldItemCost(item);
+            const profit = cost > 0 ? (curVal - cost) : null;
+            const totalGr = goldItemTotalGrams(item);
+            const qtyText = t.unit === 'gr'
+              ? ((Number(item.count || 1) > 1 ? (item.count + ' adet × ' + fmtGrams(item.grams) + ' = ') : '') + fmtGrams(totalGr))
+              : (item.count + ' adet (' + fmtGrams(totalGr) + ')');
+            return `
+              <div class="card card-pad col" style="gap:8px;">
+                <div class="row-between">
+                  <button class="row grow" style="text-align:left;" onclick="openGoldItemModal('${item.id}')">
+                    <div class="tx-badge" style="background:rgba(217,119,6,0.16);color:#b45309;font-size:17px;">🪙</div>
+                    <div class="grow">
+                      <div class="bold truncate">${esc(item.title || t.label)}</div>
+                      <div class="xs muted truncate">${t.shortLabel} • ${qtyText}</div>
+                      ${item.note ? `<div class="xs muted truncate" style="font-style:italic;">${esc(item.note)}</div>` : ''}
+                    </div>
+                  </button>
+                  <div style="text-align:right;flex-shrink:0;">
+                    <div class="extrabold tabular amber">${fmtMoney(curVal)}</div>
+                    ${profit !== null ? `<div class="xs bold tabular ${profit >= 0 ? 'green' : 'red'}">${fmtMoney(profit, { showPlus: true })}</div>` : `<div class="xs muted">${fmtDateShort(item.date)}</div>`}
+                  </div>
+                </div>
+                <div class="row-between xs" style="border-top:1px solid var(--border,rgba(127,127,127,0.14));padding-top:8px;">
+                  <span class="muted">${cost > 0 ? ('Alış: ' + fmtMoney(cost)) : ('Birim: ' + (goldUnitPrice(item.typeId) > 0 ? fmtMoney(goldUnitPrice(item.typeId), { forceShow: true }) : 'Fiyat girilmedi'))}</span>
+                  <div class="row" style="gap:6px;">
+                    <button class="chip" onclick="openGoldItemModal('${item.id}')">Düzenle</button>
+                    <button onclick="openGoldSellModal('${item.id}')" style="background:rgba(22,163,74,0.15);color:#16a34a;padding:5px 10px;border-radius:10px;font-weight:700;">Bozdur / Sat</button>
+                  </div>
+                </div>
+              </div>`;
+          }).join('') : `
+            <div class="card empty">
+              <div class="bold">Henüz altın veya bilezik kaydı yok</div>
+              <div class="xs muted" style="margin-top:4px;">Gram altın, çeyrek, yarım, tam, ata veya 22 ayar bileziklerinizi gramlarıyla ekleyip güncel fiyatla takip edebilirsiniz.</div>
+            </div>`}
+        </div>`;
+    }
+
+    function openGoldPricesModal() {
+      const gp = state.goldPrices || clone(DEFAULT_GOLD_PRICES);
+      showModal(`
+        <form onsubmit="submitGoldPrices(event)" class="col" style="gap:11px;">
+          <div class="row-between">
+            <h3 style="margin:0;font-size:16px;font-weight:800;">Güncel Altın Fiyatları (${state.settings.currency})</h3>
+            <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+          </div>
+          <div class="xs muted">İsterseniz sadece <strong>24 Ayar Gram</strong> fiyatını girip alttaki butonla diğerlerini otomatik hesaplatabilir, sonra kuyumcu fiyatınıza göre tek tek düzeltebilirsiniz.</div>
+          <button type="button" class="chip active" style="width:100%;padding:9px;" onclick="autoFillGoldPrices()">⚡ 24A Gramdan Diğerlerini Otomatik Hesapla</button>
+          <div class="col" style="gap:9px;">
+            ${GOLD_TYPES.map(t => {
+              const val = Number(gp[t.id] || 0);
+              return `
+                <div class="row-between" style="gap:10px;">
+                  <label class="xs bold" style="flex:1.2;">${t.label}<br><span class="muted" style="font-weight:500;">${t.unit === 'gr' ? '1 gram fiyatı' : ('1 adet (' + t.gramsPerUnit + ' gr)')}</span></label>
+                  <input id="gp-${t.id}" type="text" inputmode="decimal" value="${val > 0 ? val.toFixed(2).replace('.', ',') : ''}" placeholder="0,00" style="flex:1;text-align:right;font-weight:700;" />
+                </div>`;
+            }).join('')}
+          </div>
+          <button type="submit" class="btn-primary full" style="background:#b47312;">Fiyatları Kaydet</button>
+        </form>`);
+    }
+
+    function autoFillGoldPrices() {
+      const g24 = parseAmount(document.getElementById('gp-gram24').value);
+      if (!g24 || g24 <= 0) return toast('Önce 24 Ayar Gram Altın fiyatını yazın.');
+      for (const t of GOLD_TYPES) {
+        if (t.id === 'gram24' || t.ratioFrom24 <= 0) continue;
+        const el = document.getElementById('gp-' + t.id);
+        if (el) el.value = (g24 * t.ratioFrom24).toFixed(2).replace('.', ',');
+      }
+      toast('Diğer altın fiyatları oranla hesaplandı.');
+    }
+
+    function submitGoldPrices(e) {
+      e.preventDefault();
+      state.goldPrices = state.goldPrices || clone(DEFAULT_GOLD_PRICES);
+      for (const t of GOLD_TYPES) {
+        const el = document.getElementById('gp-' + t.id);
+        const v = parseAmount(el ? el.value : '');
+        state.goldPrices[t.id] = (v && v > 0) ? v : 0;
+      }
+      state.goldPrices.updatedAt = todayISO();
+      saveState(); closeModal(); render(); toast('Güncel altın fiyatları kaydedildi.');
+    }
+
+    function openGoldItemModal(editId) {
+      const item = editId ? (state.goldItems || []).find(x => x.id === editId) : null;
+      renderGoldItemForm(item ? item.typeId : 'gram24', item);
+    }
+
+    function renderGoldItemForm(typeId, item) {
+      const t = goldTypeById(typeId);
+      const isGram = t.unit === 'gr';
+      const curUnit = goldUnitPrice(typeId);
+      const itemLookup = item ? `(state.goldItems||[]).find(x=>x.id==='${item.id}')||null` : 'null';
+
+      showModal(`
+        <form onsubmit="submitGoldItem(event,'${item ? item.id : ''}')" class="col" style="gap:11px;">
+          <div class="row-between">
+            <h3 style="margin:0;font-size:16px;font-weight:800;">${item ? 'Altın Kaydını Düzenle' : 'Yeni Altın / Bilezik Ekle'}</h3>
+            <div class="row" style="gap:6px;">
+              ${item ? `<button type="button" class="btn-danger-soft" onclick="deleteGoldItem('${item.id}')">Sil</button>` : ''}
+              <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+            </div>
+          </div>
+          <div>
+            <label class="field-lbl">Altın Türü</label>
+            <select id="gold-type" onchange="renderGoldItemForm(this.value,${itemLookup})">
+              ${GOLD_TYPES.map(g => `<option value="${g.id}" ${g.id === typeId ? 'selected' : ''}>${g.label}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="field-lbl">Açıklama (isteğe bağlı)</label>
+            <input id="gold-title" value="${esc(item ? item.title : '')}" placeholder="${isGram ? 'Örn: 22 ayar burma bilezik, Banka gram' : 'Örn: Düğün çeyrekleri'}" />
+          </div>
+          ${isGram ? `
+            <div class="grid-2">
+              <div><label class="field-lbl">Gram (1 parça / toplam gr)</label><input id="gold-grams" required type="text" inputmode="decimal" value="${item ? String(item.grams || '').replace('.', ',') : ''}" placeholder="Örn: 20,5" style="font-weight:800;" /></div>
+              <div><label class="field-lbl">Adet (ör. 2 bilezik)</label><input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" /></div>
+            </div>` : `
+            <div>
+              <label class="field-lbl">Adet (1 adet = ${t.gramsPerUnit} gr)</label>
+              <input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" placeholder="Örn: 3" style="font-size:18px;font-weight:800;" />
+              <input id="gold-grams" type="hidden" value="${t.gramsPerUnit}" />
+            </div>`}
+          <div class="grid-2">
+            <div><label class="field-lbl">Alış Birim Fiyatı (isteğe bağlı)</label><input id="gold-buy" type="text" inputmode="decimal" value="${item && item.buyUnitPrice ? String(item.buyUnitPrice).replace('.', ',') : (curUnit > 0 && !item ? curUnit.toFixed(2).replace('.', ',') : '')}" placeholder="${isGram ? '1 gr alış ₺' : '1 adet alış ₺'}" /></div>
+            <div><label class="field-lbl">Tarih</label><input id="gold-date" type="date" value="${item && item.date ? item.date : todayISO()}" /></div>
+          </div>
+          ${!item ? `
+            <label class="row xs bold"><input id="gold-deduct" type="checkbox" onchange="document.getElementById('gold-acc-wrap').style.display=this.checked?'block':'none'" /> Alış tutarını kasadan gider olarak düş</label>
+            <div id="gold-acc-wrap" style="display:none;">
+              <label class="field-lbl">Ödenen Hesap / Kasa</label>
+              <select id="gold-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
+            </div>` : ''}
+          <div><label class="field-lbl">Not</label><input id="gold-note" value="${esc(item ? item.note : '')}" placeholder="Kuyumcu, saklama yeri vb." /></div>
+          <button type="submit" class="btn-primary full" style="background:#b47312;">Kaydet</button>
+        </form>`);
+    }
+
+    function submitGoldItem(e, editId) {
+      e.preventDefault();
+      const typeId = document.getElementById('gold-type').value;
+      const t = goldTypeById(typeId);
+      const count = parseAmount(document.getElementById('gold-count').value);
+      const grams = t.unit === 'gr' ? parseAmount(document.getElementById('gold-grams').value) : t.gramsPerUnit;
+      if (!count || count <= 0 || !grams || grams <= 0) return toast('Geçerli miktar / gram girin.');
+      const title = document.getElementById('gold-title').value.trim() || t.label;
+      const buyVal = parseAmount(document.getElementById('gold-buy').value);
+      const buyUnitPrice = (buyVal && buyVal > 0) ? buyVal : 0;
+      const date = document.getElementById('gold-date').value || todayISO();
+      const note = document.getElementById('gold-note').value.trim();
+
+      state.goldItems = state.goldItems || [];
+      const newObj = { id: editId || uid('gold'), typeId, title, grams, count, buyUnitPrice, date, note };
+
+      if (editId) {
+        const i = state.goldItems.findIndex(x => x.id === editId);
+        if (i >= 0) state.goldItems[i] = newObj;
+      } else {
+        state.goldItems.unshift(newObj);
+        const deductEl = document.getElementById('gold-deduct');
+        if (deductEl && deductEl.checked) {
+          const totalSpend = goldItemUnits(newObj) * (buyUnitPrice || goldUnitPrice(typeId));
+          const accId = document.getElementById('gold-acc').value;
+          if (totalSpend > 0 && accId) {
+            state.transactions.unshift({
+              id: uid('tx'), type: 'expense', amount: totalSpend, accountId: accId, toAccountId: null,
+              categoryId: 'c_other_ex', title: 'Altın Alışı: ' + title,
+              note: fmtGrams(goldItemTotalGrams(newObj)) + (note ? ' • ' + note : ''), date
+            });
+          }
+        }
+      }
+      saveState(); closeModal(); render(); toast('Altın kaydı kaydedildi.');
+    }
+
+    function deleteGoldItem(id) {
+      state.goldItems = (state.goldItems || []).filter(x => x.id !== id);
+      saveState(); closeModal(); render(); toast('Altın kaydı silindi.');
+    }
+
+    function openGoldSellModal(itemId) {
+      const item = (state.goldItems || []).find(x => x.id === itemId); if (!item) return;
+      const t = goldTypeById(item.typeId);
+      const units = goldItemUnits(item);
+      const curUnit = goldUnitPrice(item.typeId);
+      const totalVal = units * curUnit;
+      showModal(`
+        <form onsubmit="submitGoldSell(event,'${item.id}')" class="col" style="gap:11px;">
+          <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Altın Bozdur / Sat</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+          <div class="xs muted"><strong>${esc(item.title)}</strong> • Mevcut: ${t.unit === 'gr' ? fmtGrams(units) : (units + ' adet')}</div>
+          <div><label class="field-lbl">Bozdurulan Miktar (${t.unit === 'gr' ? 'Gram' : 'Adet'})</label><input id="gs-qty" required type="text" inputmode="decimal" value="${String(units).replace('.', ',')}" oninput="updateGoldSellPreview(${curUnit})" /></div>
+          <div><label class="field-lbl">Toplam Satış Tutarı (${state.settings.currency})</label><input id="gs-total" required type="text" inputmode="decimal" value="${totalVal > 0 ? totalVal.toFixed(2).replace('.', ',') : ''}" placeholder="Elinize geçen toplam tutar" style="font-size:18px;font-weight:800;" /></div>
+          <label class="row xs bold"><input id="gs-credit" type="checkbox" checked /> Satış tutarını kasaya gelir olarak ekle</label>
+          <div><label class="field-lbl">Aktarılacak Hesap / Kasa</label><select id="gs-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+          <button type="submit" class="btn-primary full" style="background:#16a34a;">Satışı Onayla</button>
+        </form>`);
+    }
+
+    function updateGoldSellPreview(unitPrice) {
+      if (!unitPrice || unitPrice <= 0) return;
+      const q = parseAmount(document.getElementById('gs-qty').value);
+      if (q && q > 0) document.getElementById('gs-total').value = (q * unitPrice).toFixed(2).replace('.', ',');
+    }
+
+    function submitGoldSell(e, itemId) {
+      e.preventDefault();
+      const item = (state.goldItems || []).find(x => x.id === itemId); if (!item) return;
+      const t = goldTypeById(item.typeId);
+      const sellQty = parseAmount(document.getElementById('gs-qty').value);
+      const totalAmount = parseAmount(document.getElementById('gs-total').value);
+      const maxUnits = goldItemUnits(item);
+      if (!sellQty || sellQty <= 0 || sellQty > maxUnits + 0.001) return toast('Mevcut miktardan fazla bozdurulamaz.');
+      if (!totalAmount || totalAmount <= 0) return toast('Geçerli satış tutarı girin.');
+
+      const credit = document.getElementById('gs-credit').checked;
+      const accId = document.getElementById('gs-acc').value;
+      if (credit && accId) {
+        state.transactions.unshift({
+          id: uid('tx'), type: 'income', amount: totalAmount, accountId: accId, toAccountId: null,
+          categoryId: 'c_other_in', title: 'Altın Bozdurma: ' + item.title,
+          note: (t.unit === 'gr' ? fmtGrams(sellQty) : (sellQty + ' adet')) + ' satıldı', date: todayISO()
+        });
+      }
+      const rem = maxUnits - sellQty;
+      if (rem <= 0.005) {
+        state.goldItems = state.goldItems.filter(x => x.id !== itemId);
+      } else if (t.unit === 'gr') {
+        item.grams = Number(rem.toFixed(4));
+        item.count = 1;
+      } else {
+        item.count = Number(rem.toFixed(4));
+      }
+      saveState(); closeModal(); render(); toast('Altın bozduruldu ve kaydedildi.');
+    }
+
+    function exportGoldCsv() {
+      const lines = ['\uFEFFTarih;Tür;Başlık;Adet;Toplam Gram;Has Gram;Güncel Birim Fiyat;Güncel Toplam Değer;Alış Maliyeti;Kâr/Zarar;Not'];
+      for (const item of (state.goldItems || [])) {
+        const t = goldTypeById(item.typeId);
+        const cur = goldItemCurrentValue(item);
+        const cost = goldItemCost(item);
+        const prof = cost > 0 ? (cur - cost) : 0;
+        lines.push([
+          item.date || '', t.label, csvEsc(item.title), String(item.count || 1).replace('.', ','),
+          goldItemTotalGrams(item).toFixed(2).replace('.', ','), goldItemPureGrams(item).toFixed(2).replace('.', ','),
+          goldUnitPrice(item.typeId).toFixed(2).replace('.', ','), cur.toFixed(2).replace('.', ','),
+          cost.toFixed(2).replace('.', ','), prof.toFixed(2).replace('.', ','), csvEsc(item.note || '')
+        ].join(';'));
+      }
+      downloadBlob('kasa_altin_portfoy_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+      toast('Altın portföyü CSV olarak indirildi.');
+    }
+
+    async function checkAppUpdate() {
+      if (!('serviceWorker' in navigator)) return toast('Güncel sürüm kullanılıyor.');
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          toast('Güncelleme kontrol edildi, yenileniyor...');
+          setTimeout(() => window.location.reload(), 600);
+        } else {
+          window.location.reload();
+        }
+      } catch (e) {
+        toast('İnternet bağlantısı kontrol ediliyor...');
+      }
+    }
+
     let pinMode = 'unlock', pinEntered = '', pinFirst = null;
     function simpleHash(pin) {
       let h = 2166136261, s = 'kd_salt_v1:' + pin;
@@ -1323,8 +1795,16 @@
     render();
     if (state.settings.pinHash) startPinFlow('unlock');
     if ('serviceWorker' in navigator) {
+      let swRefreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (swRefreshing) return;
+        swRefreshing = true;
+        window.location.reload();
+      });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker.register('./sw.js').then(reg => {
+          reg.update().catch(() => {});
+        }).catch(() => {});
       });
     }
   </script>
