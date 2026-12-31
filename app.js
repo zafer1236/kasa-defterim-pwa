@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v4.0';
+const APP_VERSION = 'v4.1';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -92,7 +92,7 @@ function normalizeState(p) {
       status: 'active', remindDays: defRemind.slice(), note: ''
     }, dep)),
     rentals: (Array.isArray(p.rentals) ? p.rentals : []).map(r => Object.assign({
-      paidMonths: [], remindDays: defRemind.slice(), active: true, note: ''
+      propertyType: 'residential', paidMonths: [], remindDays: defRemind.slice(), active: true, note: ''
     }, r)),
     priceAlerts: Array.isArray(p.priceAlerts) ? p.priceAlerts : [],
     templates: Array.isArray(p.templates) ? p.templates : [],
@@ -224,13 +224,20 @@ function processAutoRecurring() {
   for (const r of state.recurring) {
     if (!r.active || !r.autoPost) continue;
     let guard = 0;
-    while (r.nextDueDate <= today && guard < 12) {
+    const hasInst = Number(r.totalInstallments) > 0;
+    while (r.active && r.nextDueDate <= today && guard < 12) {
+      const nextPaid = hasInst ? (Number(r.paidInstallments) || 0) + 1 : 0;
+      const instLabel = hasInst ? ` (${nextPaid}/${r.totalInstallments})` : '';
       state.transactions.unshift({
         id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null,
-        categoryId: r.categoryId, title: r.title,
+        categoryId: r.categoryId, title: r.title + instLabel,
         note: r.note ? ('Sabit kayıt • ' + r.note) : ('Sabit tekrarlayan (' + FREQ_LABELS[r.frequency] + ')'),
         date: r.nextDueDate
       });
+      if (hasInst) {
+        r.paidInstallments = nextPaid;
+        if (r.paidInstallments >= r.totalInstallments) r.active = false;
+      }
       r.nextDueDate = advanceDate(r.nextDueDate, r.frequency);
       changed = true; guard++;
     }
@@ -1220,7 +1227,62 @@ function renderReports() {
     return `<rect x="${x}" y="${125 - h1}" width="16" height="${h1}" rx="4" fill="#16a34a" /><rect x="${x + 19}" y="${125 - h2}" width="16" height="${h2}" rx="4" fill="#dc2626" /><text x="${x + 17}" y="145" text-anchor="middle" fill="#6b7280" font-size="12" font-weight="600">${p.label}</text>`;
   }).join('')}</svg>`;
 
+  // Wealth distribution & real net worth
+  let cashPos = 0, cardDebt = 0;
+  for (const a of state.accounts) {
+    const b = accountBalance(a.id);
+    if (b >= 0) cashPos += b;
+    else cardDebt += Math.abs(b);
+  }
+  const depSum = typeof depositPortfolioSummary === 'function' ? depositPortfolioSummary() : { totalPrincipal: 0, totalNetInterest: 0 };
+  const goldSum = goldPortfolioSummary();
+  const fxSum = fxPortfolioSummary();
+  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
+  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
+
+  const wealthParts = [
+    { name: 'Kasa & Banka', color: '#0f6b5b', amount: cashPos },
+    { name: 'Vadeli Mevduat', color: '#4338ca', amount: depSum.totalPrincipal },
+    { name: 'Altın & Bilezik', color: '#d97706', amount: goldSum.totalValue },
+    { name: 'Döviz', color: '#2563eb', amount: fxSum.totalValue }
+  ].filter(w => w.amount > 0);
+  const grossAssets = wealthParts.reduce((s, w) => s + w.amount, 0);
+  const totalDebts = cardDebt + openPay;
+  const realNetWorth = grossAssets + openRec - totalDebts;
+
+  let wealthDonut = '';
+  if (grossAssets > 0) {
+    const r = 64, circ = 2 * Math.PI * r; let off = 0;
+    const segs = wealthParts.map(w => {
+      const pct = (w.amount / grossAssets) * 100;
+      const len = (pct / 100) * circ;
+      const el = `<circle cx="90" cy="90" r="${r}" fill="none" stroke="${w.color}" stroke-width="24" stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" />`;
+      off += len; return el;
+    }).join('');
+    wealthDonut = `<div style="display:flex;justify-content:center;padding:6px 0;"><svg width="180" height="180" viewBox="0 0 180 180">${segs}<text x="90" y="84" text-anchor="middle" fill="#6b7280" font-size="11">Brüt Varlık</text><text x="90" y="102" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="800">${fmtMoney(grossAssets)}</text></svg></div>`;
+  }
+
   return `
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <h2 class="sec-title">Toplam Servet Dağılımı</h2>
+        <span class="xs bold ${realNetWorth >= 0 ? 'green' : 'red'}">Net: ${fmtMoney(realNetWorth)}</span>
+      </div>
+      ${grossAssets > 0 ? wealthDonut + wealthParts.map(w => {
+        const pct = (w.amount / grossAssets) * 100;
+        return `<div class="col" style="gap:4px;">
+          <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${w.color};"></span>${w.name}</span><span class="bold tabular">${pct.toFixed(1)}% • ${fmtMoney(w.amount)}</span></div>
+          <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${pct}%;background:${w.color};"></div></div>
+        </div>`;
+      }).join('') : '<div class="xs muted">Kasa, mevduat, altın veya döviz ekledikçe servet dağılımınız burada grafikleşir.</div>'}
+      <div class="calc-preview" style="margin-top:4px;">
+        <div class="row-between xs"><span class="muted">Brüt Varlıklar (Kasa + Mevduat + Altın + Döviz):</span><span class="bold tabular">${fmtMoney(grossAssets)}</span></div>
+        ${openRec > 0 ? `<div class="row-between xs"><span class="muted">+ Açık Alacaklarım:</span><span class="bold green tabular">${fmtMoney(openRec, { showPlus: true })}</span></div>` : ''}
+        ${totalDebts > 0 ? `<div class="row-between xs"><span class="muted">− Toplam Borçlar (Kart + Borçlarım):</span><span class="bold red tabular">−${fmtMoney(totalDebts)}</span></div>` : ''}
+        <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:6px;"><span class="bold">Gerçek Net Servet:</span><span class="extrabold tabular ${realNetWorth >= 0 ? 'green' : 'red'}" style="font-size:14px;">${fmtMoney(realNetWorth)}</span></div>
+      </div>
+    </div>
+
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
         <button class="icon-btn bold" style="font-size:18px;" onclick="shiftReportMonth(-1)">‹</button>
@@ -1300,10 +1362,12 @@ function renderSettings() {
     </div>
 
     <div class="col">
-      <h2 class="sec-title">Finans Modülleri & Planlama</h2>
+      <h2 class="sec-title">Finans Modülleri, Vergi & Planlama</h2>
       <div class="card divide">
         <button class="list-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><div><div class="bold">🏦 Vadeli Mevduat / Faiz Takibi</div><div class="xs muted">${activeDepCount ? activeDepCount + ' aktif vadeli mevduat' : 'Banka, ana para, faiz & vade sonu takibi'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & aylık tahsilat hatırlatması'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & aylık tahsilat hatırlatması'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 resmi GİB dilimleri, Götürü vs Gerçek Gider, Mart & Temmuz taksit</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openTaxCalendarModal()"><div><div class="bold">📆 Yıllık Vergi Takvimi (MTV / Emlak / Kira)</div><div class="xs muted">Ocak, Mart, Mayıs, Temmuz, Kasım tek tıkla iPhone alarmı</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='alerts';switchTab('plan')"><div><div class="bold">🎯 Altın & Döviz Fiyat Alarmları</div><div class="xs muted">${activeAlertCount ? activeAlertCount + ' aktif hedef fiyat alarmı' : 'Hedef kur / gram fiyatı belirle'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.assetsSubTab='gold';switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
@@ -1474,12 +1538,18 @@ function submitTx(e, editId) {
 function deleteTx(id) { state.transactions = state.transactions.filter(t => t.id !== id); saveState(); closeModal(); render(); toast('İşlem silindi.'); }
 
 // ---- Account Modal (with Credit Card Limit & Statement/Due Days!) ----
+function toggleAccountCcFields(type) {
+  const wrap = document.getElementById('acc-cc-fields');
+  const bal = document.getElementById('acc-bal');
+  const isCard = type === 'credit_card';
+  if (wrap) wrap.style.display = isCard ? 'flex' : 'none';
+  if (bal) bal.placeholder = isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0';
+}
 function openAccountModal(editId) {
   const acc = editId ? state.accounts.find(a => a.id === editId) : null;
   renderAccountModalContent(acc ? acc.type : 'cash', acc);
 }
 function renderAccountModalContent(type, acc) {
-  const accLookup = acc ? `state.accounts.find(a=>a.id==='${acc.id}')||null` : 'null';
   const isCard = type === 'credit_card';
   showModal(`
     <form onsubmit="submitAccount(event,'${acc ? acc.id : ''}')" class="col" style="gap:11px;">
@@ -1491,14 +1561,15 @@ function renderAccountModalContent(type, acc) {
         </div>
       </div>
       <div><label class="field-lbl">Hesap Adı</label><input id="acc-name" required value="${esc(acc ? acc.name : '')}" placeholder="Örn: Cüzdan, Garanti, Bonus Kart" /></div>
-      <div><label class="field-lbl">Hesap Türü</label><select id="acc-type" onchange="renderAccountModalContent(this.value,${accLookup})">${Object.entries(ACCOUNT_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Hesap Türü</label><select id="acc-type" onchange="toggleAccountCcFields(this.value)">${Object.entries(ACCOUNT_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="field-lbl">Açılış Bakiyesi (${state.settings.currency})</label><input id="acc-bal" type="text" inputmode="decimal" value="${acc ? String(acc.initialBalance || 0).replace('.', ',') : '0'}" placeholder="${isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0'}" /></div>
-      ${isCard ? `
+      <div id="acc-cc-fields" class="col" style="gap:10px;display:${isCard ? 'flex' : 'none'};">
         <div><label class="field-lbl">Kredi Kartı Limiti (${state.settings.currency})</label><input id="acc-limit" type="text" inputmode="decimal" value="${acc && acc.creditLimit ? String(acc.creditLimit).replace('.', ',') : ''}" placeholder="Örn: 100.000" /></div>
         <div class="grid-2">
           <div><label class="field-lbl">Hesap Kesim Günü (1-31)</label><input id="acc-stmt" type="number" min="1" max="31" value="${acc && acc.statementDay ? acc.statementDay : ''}" placeholder="Örn: 15" /></div>
           <div><label class="field-lbl">Son Ödeme Günü (1-31)</label><input id="acc-due" type="number" min="1" max="31" value="${acc && acc.dueDay ? acc.dueDay : ''}" placeholder="Örn: 25" /></div>
-        </div>` : ''}
+        </div>
+      </div>
       <div><label class="field-lbl">Renk</label><select id="acc-color">${[['#0f6b5b','Zümrüt'],['#2563eb','Mavi'],['#7c3aed','Mor'],['#16a34a','Yeşil'],['#ea580c','Turuncu'],['#dc2626','Kırmızı']].map(([h, l]) => `<option value="${h}" ${(acc ? acc.color : '#0f6b5b') === h ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
@@ -2010,6 +2081,12 @@ function submitFxRates(e) {
   render(); toast('Döviz kurları kaydedildi.');
 }
 
+function onFxCodeChange(code) {
+  const buyEl = document.getElementById('fx-buy');
+  if (!buyEl || buyEl.dataset.touched) return;
+  const r = fxRate(code);
+  buyEl.value = r > 0 ? r.toFixed(2).replace('.', ',') : '';
+}
 function openFxItemModal(editId) {
   const item = editId ? state.fxItems.find(x => x.id === editId) : null;
   const code = item ? item.code : 'USD';
@@ -2017,11 +2094,11 @@ function openFxItemModal(editId) {
   showModal(`
     <form onsubmit="submitFxItem(event,'${item ? item.id : ''}')" class="col" style="gap:11px;">
       <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${item ? 'Döviz Kaydını Düzenle' : 'Yeni Döviz Ekle'}</h3><div class="row">${item ? `<button type="button" class="btn-danger-soft" onclick="deleteFxItem('${item.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
-      <div><label class="field-lbl">Döviz Türü</label><select id="fx-code">${FX_CURRENCIES.map(c => `<option value="${c.code}" ${c.code === code ? 'selected' : ''}>${c.flag} ${c.label}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Döviz Türü</label><select id="fx-code" onchange="${item ? '' : 'onFxCodeChange(this.value)'}">${FX_CURRENCIES.map(c => `<option value="${c.code}" ${c.code === code ? 'selected' : ''}>${c.flag} ${c.label}</option>`).join('')}</select></div>
       <div><label class="field-lbl">Açıklama</label><input id="fx-title" value="${esc(item ? item.title : '')}" placeholder="Örn: Nakit Dolar, Banka Euro" /></div>
       <div class="grid-2">
         <div><label class="field-lbl">Miktar</label><input id="fx-amount" required type="text" inputmode="decimal" value="${item ? String(item.amount).replace('.', ',') : ''}" placeholder="Örn: 500" style="font-size:18px;font-weight:800;" /></div>
-        <div><label class="field-lbl">Alış Kuru (isteğe bağlı)</label><input id="fx-buy" type="text" inputmode="decimal" value="${item && item.buyRate ? String(item.buyRate).replace('.', ',') : (curRate > 0 && !item ? curRate.toFixed(2).replace('.', ',') : '')}" placeholder="1 birim ₺" /></div>
+        <div><label class="field-lbl">Alış Kuru (isteğe bağlı)</label><input id="fx-buy" type="text" inputmode="decimal" value="${item && item.buyRate ? String(item.buyRate).replace('.', ',') : (curRate > 0 && !item ? curRate.toFixed(2).replace('.', ',') : '')}" placeholder="1 birim ₺" oninput="this.dataset.touched='1'" /></div>
       </div>
       <div class="grid-2">
         <div><label class="field-lbl">Tarih</label><input id="fx-date" type="date" value="${item && item.date ? item.date : todayISO()}" /></div>

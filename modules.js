@@ -343,6 +343,9 @@ function openDepositModal(editId) {
 
       <div id="dep-preview" class="calc-preview"></div>
 
+      ${!dep ? `
+        <label class="row xs bold"><input id="dep-deduct" type="checkbox" /> Ana parayı bağlı hesaptan çıkış olarak düş (çift sayımı önler)</label>` : ''}
+
       ${renderRemindDaysPicker('dep', dep ? dep.remindDays : defaultRemindDays())}
 
       <div>
@@ -388,6 +391,14 @@ function submitDeposit(e, editId) {
     if (i >= 0) state.deposits[i] = obj;
   } else {
     state.deposits.unshift(obj);
+    const ded = document.getElementById('dep-deduct');
+    if (ded && ded.checked && accountId) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'expense', amount: principal, accountId, toAccountId: null,
+        categoryId: 'c_other_ex', title: 'Vadeli Mevduat Açılışı: ' + bankName,
+        note: termDays + ' gün • %' + annualRate, date: startDate
+      });
+    }
   }
   saveState(); closeModal(); render();
   toast('Vadeli mevduat kaydedildi! 🔔 Alarm butonuyla iPhone\'a ekleyebilirsiniz.');
@@ -534,6 +545,17 @@ function renderRentalsSection() {
       <button class="btn-primary full" style="background:#059669;" onclick="exportAllRentalsCalendar()">🔔 Kiraları iPhone'a Aktar</button>
     </div>
 
+    <div class="grid-2">
+      <button class="card card-pad" style="text-align:left;border-color:rgba(79,70,229,0.32);" onclick="openGibRentalTaxModal()">
+        <div class="xs bold indigo">🏛️ GİB Kira Beyanı & Vergi</div>
+        <div class="xs muted" style="margin-top:3px;">Mart & Temmuz taksit hesapla ›</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(217,119,6,0.34);" onclick="openRentIncreaseModal()">
+        <div class="xs bold amber">📈 TÜFE Kira Artış</div>
+        <div class="xs muted" style="margin-top:3px;">Yeni kira hesapla & uygula ›</div>
+      </button>
+    </div>
+
     <div class="col" style="gap:9px;">
       <div class="row-between">
         <h2 class="sec-title">Mülkler & Kira Günleri</h2>
@@ -543,6 +565,7 @@ function renderRentalsSection() {
         const paid = isRentalPaidThisMonth(r);
         const dueIso = rentalCurrentDueISO(r);
         const diff = daysUntil(dueIso);
+        const isCom = r.propertyType === 'commercial';
         let statusHtml = `<span class="badge-pill" style="background:rgba(15,107,91,0.14);color:#0f6b5b;">Her ayın ${r.dueDay}'i</span>`;
         if (paid) statusHtml = `<span class="badge-pill" style="background:rgba(22,163,74,0.16);color:#16a34a;">✓ Bu ay tahsil edildi</span>`;
         else if (diff !== null && diff < 0) statusHtml = `<span class="badge-pill" style="background:rgba(220,38,38,0.16);color:#dc2626;">${Math.abs(diff)} gün gecikti!</span>`;
@@ -553,10 +576,10 @@ function renderRentalsSection() {
           <div class="card card-pad col" style="gap:9px;">
             <div class="row-between">
               <button class="row grow" style="text-align:left;" onclick="openRentalModal('${r.id}')">
-                <div class="tx-badge" style="background:rgba(5,150,105,0.14);color:#059669;font-size:18px;">🏠</div>
+                <div class="tx-badge" style="background:rgba(5,150,105,0.14);color:#059669;font-size:18px;">${isCom ? '🏢' : '🏠'}</div>
                 <div class="grow">
                   <div class="bold truncate">${esc(r.propertyName)}</div>
-                  <div class="xs muted truncate">${r.tenantName ? esc(r.tenantName) + ' • ' : ''}Her ayın ${r.dueDay}'i • ${(accById(r.accountId)?.name) || 'Hesap'}</div>
+                  <div class="xs muted truncate">${isCom ? 'İşyeri (%20 Stopaj)' : 'Konut (Mesken)'}${r.tenantName ? ' • ' + esc(r.tenantName) : ''} • Ayın ${r.dueDay}'i</div>
                 </div>
               </button>
               <div style="text-align:right;flex-shrink:0;">
@@ -567,8 +590,9 @@ function renderRentalsSection() {
             ${r.increaseMonth ? `<div class="xs muted">📈 Yıllık artış ayı: <strong>${MONTHS_TR[r.increaseMonth - 1]}</strong></div>` : ''}
             <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
               <span class="muted">🔔 ${formatRemindSummary(r.remindDays)}</span>
-              <div class="row" style="gap:6px;">
-                <button class="chip" style="padding:4px 8px;" onclick="exportRentalCalendar('${r.id}')">🔔 Alarm</button>
+              <div class="row" style="gap:5px;">
+                <button class="chip" style="padding:4px 7px;" onclick="openRentIncreaseModal('${r.id}')" title="TÜFE Kira Artışı">📈</button>
+                <button class="chip" style="padding:4px 7px;" onclick="exportRentalCalendar('${r.id}')" title="iPhone Alarmı">🔔</button>
                 ${paid
                   ? `<button class="btn-danger-soft" style="padding:4px 9px;" onclick="undoRentalThisMonth('${r.id}')">Geri Al</button>`
                   : `<button class="btn-primary" style="padding:5px 10px;font-size:12px;background:#16a34a;" onclick="collectRentalThisMonth('${r.id}')">✓ Tahsil Et</button>`}
@@ -578,13 +602,14 @@ function renderRentalsSection() {
       }).join('') : `
         <div class="card empty">
           <div class="bold">Henüz kira geliri eklenmedi</div>
-          <div class="xs muted" style="margin-top:4px;">Ev, dükkan veya kiracı bilgilerinizi ekleyin; her ay tahsilat gününden önce iPhone'unuzda otomatik hatırlatma çalsın.</div>
+          <div class="xs muted" style="margin-top:4px;">Ev, dükkan veya kiracı bilgilerinizi ekleyin; her ay tahsilat gününden önce iPhone'unuzda otomatik hatırlatma çalsın ve Mart beyan verginiz otomatik hesaplansın.</div>
         </div>`}
     </div>`;
 }
 
 function openRentalModal(editId) {
   const r = editId ? state.rentals.find(x => x.id === editId) : null;
+  const pType = r && r.propertyType === 'commercial' ? 'commercial' : 'residential';
   showModal(`
     <form onsubmit="submitRental(event,'${r ? r.id : ''}')" class="col" style="gap:11px;">
       <div class="row-between">
@@ -594,21 +619,28 @@ function openRentalModal(editId) {
           <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
         </div>
       </div>
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Mülk Türü (GİB Vergi)</label>
+          <select id="rn-type">
+            <option value="residential" ${pType === 'residential' ? 'selected' : ''}>🏠 Konut (Mesken)</option>
+            <option value="commercial" ${pType === 'commercial' ? 'selected' : ''}>🏢 İşyeri (%20 Stopajlı)</option>
+          </select>
+        </div>
+        <div><label class="field-lbl">Tahsilat Günü (1-31)</label><input id="rn-day" required type="number" min="1" max="31" value="${r ? r.dueDay : 5}" /></div>
+      </div>
       <div><label class="field-lbl">Mülk Adı</label><input id="rn-prop" required value="${esc(r ? r.propertyName : '')}" placeholder="Örn: Kadıköy 2+1 Daire, Dükkan" /></div>
       <div><label class="field-lbl">Kiracı Adı (isteğe bağlı)</label><input id="rn-tenant" value="${esc(r ? r.tenantName : '')}" placeholder="Örn: Mehmet Bey" /></div>
       <div class="grid-2">
-        <div><label class="field-lbl">Aylık Kira (${state.settings.currency})</label><input id="rn-amt" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="Örn: 25.000" style="font-size:17px;font-weight:800;" /></div>
-        <div><label class="field-lbl">Tahsilat Günü (1-31)</label><input id="rn-day" required type="number" min="1" max="31" value="${r ? r.dueDay : 5}" /></div>
-      </div>
-      <div class="grid-2">
+        <div><label class="field-lbl">Aylık Net Kira (${state.settings.currency})</label><input id="rn-amt" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="Örn: 25.000" style="font-size:17px;font-weight:800;" /></div>
         <div><label class="field-lbl">Yatırılacak Hesap</label><select id="rn-acc">${state.accounts.map(a => `<option value="${a.id}" ${(r ? r.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
-        <div>
-          <label class="field-lbl">Yıllık Artış Ayı (isteğe bağlı)</label>
-          <select id="rn-inc">
-            <option value="">Yok</option>
-            ${MONTHS_TR.map((m, i) => `<option value="${i + 1}" ${r && r.increaseMonth === (i + 1) ? 'selected' : ''}>${m}</option>`).join('')}
-          </select>
-        </div>
+      </div>
+      <div>
+        <label class="field-lbl">Yıllık Artış Ayı (isteğe bağlı)</label>
+        <select id="rn-inc">
+          <option value="">Yok</option>
+          ${MONTHS_TR.map((m, i) => `<option value="${i + 1}" ${r && r.increaseMonth === (i + 1) ? 'selected' : ''}>${m}</option>`).join('')}
+        </select>
       </div>
       ${renderRemindDaysPicker('rn', r ? r.remindDays : defaultRemindDays())}
       <div><label class="field-lbl">Not</label><input id="rn-note" value="${esc(r ? r.note : '')}" placeholder="İsteğe bağlı" /></div>
@@ -618,6 +650,7 @@ function openRentalModal(editId) {
 
 function submitRental(e, editId) {
   e.preventDefault();
+  const propertyType = document.getElementById('rn-type')?.value === 'commercial' ? 'commercial' : 'residential';
   const propertyName = document.getElementById('rn-prop').value.trim();
   const tenantName = document.getElementById('rn-tenant').value.trim();
   const amount = parseAmount(document.getElementById('rn-amt').value);
@@ -631,7 +664,7 @@ function submitRental(e, editId) {
 
   const prev = editId ? state.rentals.find(x => x.id === editId) : null;
   const obj = {
-    id: editId || uid('rent'), propertyName, tenantName, amount, dueDay, accountId, increaseMonth,
+    id: editId || uid('rent'), propertyType, propertyName, tenantName, amount, dueDay, accountId, increaseMonth,
     paidMonths: prev && Array.isArray(prev.paidMonths) ? prev.paidMonths : [],
     remindDays, active: true, note
   };
@@ -694,6 +727,14 @@ function renderPaymentsSection() {
       <button class="btn-primary full" onclick="openRecurringFormModal()">+ Ödeme / Kredi Ekle</button>
       <button class="btn-primary full" style="background:#2563eb;" onclick="exportAllRecurringCalendar()">🔔 Tümünü iPhone'a Aktar</button>
     </div>
+
+    <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(79,70,229,0.32);" onclick="openTaxCalendarModal()">
+      <div>
+        <div class="xs bold indigo">📆 Yıllık Vergi Takvimi (MTV • Emlak • Kira Beyanı)</div>
+        <div class="xs muted" style="margin-top:2px;">Ocak, Mart, Mayıs, Temmuz ve Kasım için tek dokunuşla iPhone alarmı kur</div>
+      </div>
+      <span class="bold indigo">›</span>
+    </button>
 
     <div class="col" style="gap:9px;">
       ${active.length ? active.map(r => {
@@ -1042,6 +1083,462 @@ function exportRentalsCsv() {
   }
   downloadBlob('kasa_kira_gelirleri_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
   toast('Kira gelirleri CSV olarak indirildi.');
+}
+
+// ============================================================================
+// 7. GİB KİRA GELİRİ BEYAN & VERGİ HESAPLAYICI (GMSİ — MART & TEMMUZ)
+// ============================================================================
+const GIB_TAX_TABLES = {
+  2026: {
+    label: '2026 Gelirleri (Mart 2027 Beyanı • 332 No.lu Tebliğ)',
+    declarationYear: 2027,
+    exemption: 58000,
+    commercialThreshold: 400000,
+    stampTax: 1189.50,
+    brackets: [
+      { limit: 190000, rate: 0.15 },
+      { limit: 400000, rate: 0.20 },
+      { limit: 1000000, rate: 0.27 },
+      { limit: 5300000, rate: 0.35 },
+      { limit: Infinity, rate: 0.40 }
+    ]
+  },
+  2025: {
+    label: '2025 Gelirleri (Mart 2026 Beyanı • 329 No.lu Tebliğ)',
+    declarationYear: 2026,
+    exemption: 47000,
+    commercialThreshold: 330000,
+    stampTax: 1189.50,
+    brackets: [
+      { limit: 158000, rate: 0.15 },
+      { limit: 330000, rate: 0.20 },
+      { limit: 800000, rate: 0.27 },
+      { limit: 4300000, rate: 0.35 },
+      { limit: Infinity, rate: 0.40 }
+    ]
+  },
+  2027: {
+    label: '2027 Gelirleri (Mart 2028 Beyanı • Tahmini / Düzenlenebilir)',
+    declarationYear: 2028,
+    exemption: 74000,
+    commercialThreshold: 510000,
+    stampTax: 1520.00,
+    brackets: [
+      { limit: 240000, rate: 0.15 },
+      { limit: 510000, rate: 0.20 },
+      { limit: 1270000, rate: 0.27 },
+      { limit: 6700000, rate: 0.35 },
+      { limit: Infinity, rate: 0.40 }
+    ]
+  }
+};
+
+function calcProgressiveTax(matrah, brackets) {
+  let rem = Math.max(0, Number(matrah) || 0);
+  let prev = 0, tax = 0, topRate = 0.15;
+  for (const b of brackets) {
+    if (rem <= 0) break;
+    const slice = b.limit === Infinity ? rem : Math.min(rem, b.limit - prev);
+    if (slice > 0) {
+      tax += slice * b.rate;
+      topRate = b.rate;
+      rem -= slice;
+    }
+    prev = b.limit;
+  }
+  return { tax, topRate, effectiveRate: matrah > 0 ? (tax / matrah) * 100 : 0 };
+}
+
+function estimateAnnualRentalsByType(year, mode) {
+  let res = 0, comNet = 0;
+  if (mode === 'actual') {
+    const yPref = String(year) + '-';
+    const comNames = new Set(state.rentals.filter(r => r.propertyType === 'commercial').map(r => ('Kira Geliri: ' + r.propertyName).toLowerCase()));
+    for (const tx of state.transactions) {
+      if (tx.type === 'income' && tx.categoryId === 'c_rent_in' && tx.date.startsWith(yPref)) {
+        if (comNames.has((tx.title || '').toLowerCase())) comNet += tx.amount;
+        else res += tx.amount;
+      }
+    }
+  } else {
+    for (const r of state.rentals) {
+      if (r.active === false) continue;
+      if (r.propertyType === 'commercial') comNet += (Number(r.amount) || 0) * 12;
+      else res += (Number(r.amount) || 0) * 12;
+    }
+  }
+  return { res, comNet };
+}
+
+function calculateGibRentalTax(params) {
+  const table = GIB_TAX_TABLES[params.year] || GIB_TAX_TABLES[2026];
+  const resAnnual = Math.max(0, Number(params.resAnnual) || 0);
+  const comNetAnnual = Math.max(0, Number(params.comNetAnnual) || 0);
+  const realExpense = Math.max(0, Number(params.realExpense) || 0);
+  const exemption = params.customExemption != null && !isNaN(params.customExemption) ? Math.max(0, params.customExemption) : table.exemption;
+  const stampTax = params.customStamp != null && !isNaN(params.customStamp) ? Math.max(0, params.customStamp) : table.stampTax;
+  const useExemption = params.useExemption !== false;
+  const method = params.method === 'gercek' ? 'gercek' : 'goturu';
+
+  const resTaxableBase = useExemption ? Math.max(0, resAnnual - exemption) : resAnnual;
+  const comGross = comNetAnnual > 0 ? (comNetAnnual / 0.80) : 0;
+  const comStopaj = comGross * 0.20;
+
+  const resMustDeclare = resAnnual > (useExemption ? exemption : 0);
+  const comMustDeclare = comGross > 0 && ((resTaxableBase + comGross) > table.commercialThreshold);
+  const mustDeclare = resMustDeclare || comMustDeclare;
+
+  const taxableGrossTotal = (resMustDeclare ? resTaxableBase : 0) + (comMustDeclare ? comGross : 0);
+  const totalGrossForRatio = (resMustDeclare ? resAnnual : 0) + (comMustDeclare ? comGross : 0);
+
+  // Götürü Gider (%15)
+  const goturuExpense = taxableGrossTotal * 0.15;
+  const matrahGoturu = Math.max(0, taxableGrossTotal - goturuExpense);
+  const taxGoturuObj = calcProgressiveTax(matrahGoturu, table.brackets);
+
+  // Gerçek Gider (GİB istisna oranı düşüldükten sonra indirilebilir kısım)
+  const ratio = totalGrossForRatio > 0 ? (taxableGrossTotal / totalGrossForRatio) : 0;
+  const deductibleReal = realExpense * ratio;
+  const matrahGercek = Math.max(0, taxableGrossTotal - deductibleReal);
+  const taxGercekObj = calcProgressiveTax(matrahGercek, table.brackets);
+
+  const selectedMatrah = method === 'gercek' ? matrahGercek : matrahGoturu;
+  const selectedExpense = method === 'gercek' ? deductibleReal : goturuExpense;
+  const selectedTaxObj = method === 'gercek' ? taxGercekObj : taxGoturuObj;
+
+  const creditedStopaj = comMustDeclare ? comStopaj : 0;
+  const payableIncomeTax = mustDeclare ? Math.max(0, selectedTaxObj.tax - creditedStopaj) : 0;
+  const refundAmount = mustDeclare ? Math.max(0, creditedStopaj - selectedTaxObj.tax) : 0;
+  const appliedStamp = mustDeclare ? stampTax : 0;
+  const installment1 = (payableIncomeTax / 2) + appliedStamp;
+  const installment2 = payableIncomeTax / 2;
+  const totalPayable = payableIncomeTax + appliedStamp;
+
+  const betterMethod = taxGercekObj.tax < taxGoturuObj.tax ? 'gercek' : 'goturu';
+  const methodSavings = Math.abs(taxGoturuObj.tax - taxGercekObj.tax);
+
+  return {
+    table, declarationYear: table.declarationYear, resAnnual, comNetAnnual, comGross, comStopaj,
+    exemption, stampTax: appliedStamp, mustDeclare, resMustDeclare, comMustDeclare,
+    taxableGrossTotal, goturuExpense, deductibleReal, selectedExpense,
+    matrahGoturu, matrahGercek, selectedMatrah,
+    calcTax: selectedTaxObj.tax, topRate: selectedTaxObj.topRate, effectiveRate: selectedTaxObj.effectiveRate,
+    creditedStopaj, payableIncomeTax, refundAmount, installment1, installment2, totalPayable,
+    betterMethod, methodSavings
+  };
+}
+
+let _lastGibResult = null;
+
+function readGibFormParams() {
+  const year = parseInt(document.getElementById('gib-year')?.value || '2026', 10) || 2026;
+  const resAnnual = parseAmount(document.getElementById('gib-res')?.value) || 0;
+  const comNetAnnual = parseAmount(document.getElementById('gib-com')?.value) || 0;
+  const method = document.getElementById('gib-method')?.value || 'goturu';
+  const realExpense = parseAmount(document.getElementById('gib-real')?.value) || 0;
+  const useExemption = !!document.getElementById('gib-exempt-chk')?.checked;
+  const customExemption = parseAmount(document.getElementById('gib-exempt-val')?.value);
+  const customStamp = parseAmount(document.getElementById('gib-stamp')?.value);
+  return { year, resAnnual, comNetAnnual, method, realExpense, useExemption, customExemption, customStamp };
+}
+
+function syncGibYearDefaults() {
+  const year = parseInt(document.getElementById('gib-year')?.value || '2026', 10) || 2026;
+  const t = GIB_TAX_TABLES[year] || GIB_TAX_TABLES[2026];
+  const exEl = document.getElementById('gib-exempt-val');
+  const stEl = document.getElementById('gib-stamp');
+  if (exEl) exEl.value = String(t.exemption);
+  if (stEl) stEl.value = String(t.stampTax).replace('.', ',');
+  updateGibTaxPreview();
+}
+
+function fillGibFromRentals(mode) {
+  const year = parseInt(document.getElementById('gib-year')?.value || '2026', 10) || 2026;
+  const est = estimateAnnualRentalsByType(year, mode);
+  const rEl = document.getElementById('gib-res');
+  const cEl = document.getElementById('gib-com');
+  if (rEl) rEl.value = est.res > 0 ? String(est.res).replace('.', ',') : '0';
+  if (cEl) cEl.value = est.comNet > 0 ? String(est.comNet).replace('.', ',') : '0';
+  updateGibTaxPreview();
+  toast(mode === 'actual' ? (year + ' yılı tahsil edilen kiralar aktarıldı.') : 'Kayıtlı mülklerin 12 aylık tahmini aktarıldı.');
+}
+
+function updateGibTaxPreview() {
+  const box = document.getElementById('gib-preview');
+  const realWrap = document.getElementById('gib-real-wrap');
+  const p = readGibFormParams();
+  if (realWrap) realWrap.style.display = p.method === 'gercek' ? 'block' : 'none';
+  if (!box) return;
+  const r = calculateGibRentalTax(p);
+  _lastGibResult = r;
+
+  if (!r.mustDeclare) {
+    box.innerHTML = `
+      <div class="alert-box alert-green">
+        <div class="bold green">✓ Beyanname Vermeniz Gerekmiyor</div>
+        <div class="xs muted" style="margin-top:3px;">Yıllık konut kira geliriniz ${fmtMoney(r.exemption, { forceShow: true })} istisna sınırının (ve varsa işyeri beyan sınırının) altında kaldığı için gelir vergisi çıkmaz.</div>
+      </div>`;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="calc-preview">
+      <div class="xs bold indigo">${r.table.label}</div>
+      <div class="row-between xs"><span class="muted">İstisna Sonrası Gelir:</span><span class="bold tabular">${fmtMoney(r.taxableGrossTotal, { forceShow: true })}</span></div>
+      <div class="row-between xs"><span class="muted">${p.method === 'gercek' ? 'İndirilebilir Gerçek Gider' : 'Götürü Gider (%15)'}:</span><span class="bold green tabular">−${fmtMoney(r.selectedExpense, { forceShow: true })}</span></div>
+      <div class="row-between xs"><span class="muted">Vergi Matrahı (Dilim %${Math.round(r.topRate * 100)}):</span><span class="bold tabular">${fmtMoney(r.selectedMatrah, { forceShow: true })}</span></div>
+      <div class="row-between xs"><span class="muted">Hesaplanan Gelir Vergisi:</span><span class="bold tabular">${fmtMoney(r.calcTax, { forceShow: true })}</span></div>
+      ${r.creditedStopaj > 0 ? `<div class="row-between xs"><span class="muted">− İşyeri %20 Stopaj Mahsubu:</span><span class="bold green tabular">−${fmtMoney(r.creditedStopaj, { forceShow: true })}</span></div>` : ''}
+      <div class="row-between xs"><span class="muted">+ Beyanname Damga Vergisi:</span><span class="bold tabular">${fmtMoney(r.stampTax, { forceShow: true })}</span></div>
+      ${r.refundAmount > 0 ? `<div class="row-between xs"><span class="bold green">Vergi İadesi Alacağınız:</span><span class="extrabold green tabular">${fmtMoney(r.refundAmount, { forceShow: true })}</span></div>` : ''}
+      <div class="grid-2" style="border-top:1px solid var(--card-bd);padding-top:8px;margin-top:4px;">
+        <div style="background:var(--card-bg);border:1px solid var(--card-bd);border-radius:12px;padding:8px;text-align:center;">
+          <div class="xs muted">1. Taksit + Damga</div>
+          <div class="extrabold red tabular" style="font-size:14px;">${fmtMoney(r.installment1, { forceShow: true })}</div>
+          <div class="xs muted">Son: 31 Mart ${r.declarationYear}</div>
+        </div>
+        <div style="background:var(--card-bg);border:1px solid var(--card-bd);border-radius:12px;padding:8px;text-align:center;">
+          <div class="xs muted">2. Taksit</div>
+          <div class="extrabold amber tabular" style="font-size:14px;">${fmtMoney(r.installment2, { forceShow: true })}</div>
+          <div class="xs muted">Son: 31 Temmuz ${r.declarationYear}</div>
+        </div>
+      </div>
+      <div class="row-between xs" style="padding-top:4px;"><span class="bold">Toplam Ödenecek (Mart + Temmuz):</span><span class="extrabold red tabular">${fmtMoney(r.totalPayable, { forceShow: true })}</span></div>
+      ${p.realExpense > 0 && r.methodSavings > 1 ? `<div class="xs green bold">💡 ${r.betterMethod === 'gercek' ? 'Gerçek Gider' : 'Götürü Gider (%15)'} yöntemi size ${fmtMoney(r.methodSavings, { forceShow: true })} daha az vergi çıkarıyor!</div>` : ''}
+    </div>`;
+}
+
+function exportGibTaxAlarms() {
+  const r = _lastGibResult || calculateGibRentalTax(readGibFormParams());
+  const y = r.declarationYear;
+  const evs = [
+    {
+      date: y + '-03-01',
+      title: `🏛️ GİB Kira Beyannamesi Dönemi Başladı (${r.table.label.slice(0, 4)})`,
+      description: `hazirbeyan.gib.gov.tr üzerinden beyanname verilecek. Tahmini toplam ödeme: ${fmtMoney(r.totalPayable, { forceShow: true })}`,
+      remindDays: [3, 0]
+    },
+    {
+      date: y + '-03-31',
+      title: `🏛️ Kira Vergisi 1. Taksit + Damga (${fmtMoney(r.installment1, { forceShow: true })})`,
+      description: `Son beyan ve 1. taksit ödeme günü. Damga vergisi dahil: ${fmtMoney(r.installment1, { forceShow: true })}`,
+      remindDays: [7, 3, 1, 0]
+    },
+    {
+      date: y + '-07-31',
+      title: `🏛️ Kira Vergisi 2. Taksit (${fmtMoney(r.installment2, { forceShow: true })})`,
+      description: `Kira gelir vergisi 2. taksit son ödeme günü: ${fmtMoney(r.installment2, { forceShow: true })}`,
+      remindDays: [7, 3, 1, 0]
+    }
+  ];
+  downloadIcs('kasa_gib_kira_vergisi_' + y + '.ics', evs);
+}
+
+function openGibRentalTaxModal() {
+  const defaultYear = 2026;
+  const t = GIB_TAX_TABLES[defaultYear];
+  const est = estimateAnnualRentalsByType(defaultYear, 'estimate');
+  showModal(`
+    <div class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">🏛️ GİB Kira Beyanı & Vergi</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+
+      <div>
+        <label class="field-lbl">Gelir Yılı (Resmi GİB Tarifesi)</label>
+        <select id="gib-year" onchange="syncGibYearDefaults()">
+          <option value="2026" selected>2026 Gelirleri → Mart 2027 Beyanı (Resmi 332 Tebliğ)</option>
+          <option value="2025">2025 Gelirleri → Mart 2026 Beyanı (Resmi 329 Tebliğ)</option>
+          <option value="2027">2027 Gelirleri → Mart 2028 Beyanı (Tahmini)</option>
+        </select>
+      </div>
+
+      <div class="row" style="gap:6px;">
+        <button type="button" class="chip grow" style="justify-content:center;" onclick="fillGibFromRentals('estimate')">📊 12 Aylık Tahmini Çek</button>
+        <button type="button" class="chip grow" style="justify-content:center;" onclick="fillGibFromRentals('actual')">✓ Tahsil Edilenleri Çek</button>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Yıllık Konut Kirası (₺)</label>
+          <input id="gib-res" type="text" inputmode="decimal" value="${est.res > 0 ? String(est.res).replace('.', ',') : ''}" placeholder="Örn: 360.000" oninput="updateGibTaxPreview()" />
+        </div>
+        <div>
+          <label class="field-lbl">Yıllık İşyeri Net Kirası (₺)</label>
+          <input id="gib-com" type="text" inputmode="decimal" value="${est.comNet > 0 ? String(est.comNet).replace('.', ',') : ''}" placeholder="Varsa (%20 stopajlı)" oninput="updateGibTaxPreview()" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Gider Yöntemi</label>
+          <select id="gib-method" onchange="updateGibTaxPreview()">
+            <option value="goturu">Götürü Gider (%15)</option>
+            <option value="gercek">Gerçek Gider (Belgeliler)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Damga Vergisi (₺)</label>
+          <input id="gib-stamp" type="text" inputmode="decimal" value="${String(t.stampTax).replace('.', ',')}" oninput="updateGibTaxPreview()" />
+        </div>
+      </div>
+
+      <div id="gib-real-wrap" style="display:none;">
+        <label class="field-lbl">Yıllık Belgeli Gerçek Gider (Sigorta, Bakım, Kredi Faizi, Kendi Kiranız)</label>
+        <input id="gib-real" type="text" inputmode="decimal" value="" placeholder="Örn: 95.000" oninput="updateGibTaxPreview()" />
+      </div>
+
+      <div class="grid-2" style="align-items:center;">
+        <label class="row xs bold"><input id="gib-exempt-chk" type="checkbox" checked onchange="updateGibTaxPreview()" /> Konut İstisnası Uygula</label>
+        <input id="gib-exempt-val" type="text" inputmode="decimal" value="${t.exemption}" oninput="updateGibTaxPreview()" title="Mesken istisna tutarı" />
+      </div>
+
+      <div id="gib-preview"></div>
+
+      <div class="grid-2">
+        <button type="button" class="btn-primary full" style="background:#4338ca;" onclick="exportGibTaxAlarms()">🔔 Mart & Temmuz Alarmı</button>
+        <a href="https://hazirbeyan.gib.gov.tr" target="_blank" rel="noopener" class="btn-primary full" style="text-decoration:none;">🌐 GİB Hazır Beyan</a>
+      </div>
+      <div class="xs muted" style="text-align:center;">Bilgilendirme amaçlıdır; kesin tahakkuk GİB Hazır Beyan sisteminde oluşur.</div>
+    </div>`);
+  updateGibTaxPreview();
+}
+
+// ============================================================================
+// 8. YILLIK KİRA ARTIŞ (TÜFE) HESAPLAYICI
+// ============================================================================
+function updateRentIncreasePreview() {
+  const box = document.getElementById('ri-preview');
+  if (!box) return;
+  const cur = parseAmount(document.getElementById('ri-cur')?.value) || 0;
+  const pct = parseAmount(document.getElementById('ri-pct')?.value) || 0;
+  const inc = cur * (pct / 100);
+  const next = cur + inc;
+  box.innerHTML = `
+    <div class="row-between xs"><span class="muted">Mevcut Aylık Kira:</span><span class="bold tabular">${fmtMoney(cur, { forceShow: true })}</span></div>
+    <div class="row-between xs"><span class="muted">Artış Tutarı (%${pct.toLocaleString('tr-TR')}):</span><span class="bold green tabular">${fmtMoney(inc, { forceShow: true, showPlus: true })}</span></div>
+    <div class="row-between" style="border-top:1px solid var(--card-bd);padding-top:6px;"><span class="bold">Yeni Aylık Kira:</span><span class="extrabold green tabular" style="font-size:16px;">${fmtMoney(next, { forceShow: true })}</span></div>
+    <div class="row-between xs"><span class="muted">Yıllık Toplam Yeni Kira (12 Ay):</span><span class="bold tabular">${fmtMoney(next * 12, { forceShow: true })}</span></div>`;
+}
+
+function onRentIncreaseSelect(rentId) {
+  const r = state.rentals.find(x => x.id === rentId);
+  const curEl = document.getElementById('ri-cur');
+  if (r && curEl) curEl.value = String(r.amount).replace('.', ',');
+  updateRentIncreasePreview();
+}
+
+function openRentIncreaseModal(preselectId) {
+  const sel = preselectId ? state.rentals.find(x => x.id === preselectId) : state.rentals[0];
+  showModal(`
+    <form onsubmit="applyRentIncrease(event)" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">📈 TÜFE Kira Artış Hesaplayıcı</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      ${state.rentals.length ? `
+        <div>
+          <label class="field-lbl">Mülk Seç (isteğe bağlı)</label>
+          <select id="ri-rent" onchange="onRentIncreaseSelect(this.value)">
+            <option value="">Sadece Hesapla</option>
+            ${state.rentals.map(r => `<option value="${r.id}" ${sel && sel.id === r.id ? 'selected' : ''}>${esc(r.propertyName)} (${fmtMoney(r.amount, { forceShow: true })})</option>`).join('')}
+          </select>
+        </div>` : ''}
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Mevcut Kira (${state.settings.currency})</label>
+          <input id="ri-cur" required type="text" inputmode="decimal" value="${sel ? String(sel.amount).replace('.', ',') : ''}" placeholder="Örn: 25.000" oninput="updateRentIncreasePreview()" />
+        </div>
+        <div>
+          <label class="field-lbl">TÜFE 12 Aylık Ort. (%)</label>
+          <input id="ri-pct" required type="text" inputmode="decimal" value="40" placeholder="Örn: 44,38" oninput="updateRentIncreasePreview()" />
+        </div>
+      </div>
+      <div id="ri-preview" class="calc-preview"></div>
+      ${state.rentals.length ? '<button type="submit" class="btn-primary full" style="background:#059669;">Yeni Kirayı Seçili Mülke Uygula</button>' : ''}
+    </form>`);
+  updateRentIncreasePreview();
+}
+
+function applyRentIncrease(e) {
+  e.preventDefault();
+  const rentId = document.getElementById('ri-rent')?.value;
+  const cur = parseAmount(document.getElementById('ri-cur').value);
+  const pct = parseAmount(document.getElementById('ri-pct').value);
+  if (!cur || cur <= 0 || isNaN(pct)) return toast('Geçerli tutar ve oran girin.');
+  const next = Number((cur * (1 + pct / 100)).toFixed(2));
+  if (!rentId) return toast('Yeni kira: ' + fmtMoney(next, { forceShow: true }));
+  const r = state.rentals.find(x => x.id === rentId);
+  if (!r) return;
+  r.amount = next;
+  saveState(); closeModal(); render();
+  toast(`${r.propertyName} kirası ${fmtMoney(next, { forceShow: true })} olarak güncellendi!`);
+}
+
+// ============================================================================
+// 9. YILLIK VERGİ TAKVİMİ ŞABLONLARI (MTV • EMLAK • KİRA BEYANI)
+// ============================================================================
+const ANNUAL_TAX_TEMPLATES = [
+  { id: 'mtv1', month: 1, day: 31, title: '🚗 MTV 1. Taksit Son Ödeme Günü', desc: 'Motorlu Taşıtlar Vergisi 1. taksit (dijital.gib.gov.tr)' },
+  { id: 'kira1', month: 3, day: 31, title: '🏛️ Kira Geliri Beyanı & 1. Taksit Son Günü', desc: 'GİB Hazır Beyan + 1. Taksit & Damga Vergisi (hazirbeyan.gib.gov.tr)' },
+  { id: 'emlak1', month: 5, day: 31, title: '🏠 Emlak Vergisi 1. Taksit Son Günü', desc: 'Belediye / e-Devlet Emlak Vergisi 1. taksit' },
+  { id: 'mtv2', month: 7, day: 31, title: '🚗 MTV 2. Taksit Son Ödeme Günü', desc: 'Motorlu Taşıtlar Vergisi 2. taksit (dijital.gib.gov.tr)' },
+  { id: 'kira2', month: 7, day: 31, title: '🏛️ Kira Geliri Vergisi 2. Taksit Son Günü', desc: 'Kira gelir vergisi 2. taksit ödemesi' },
+  { id: 'emlak2', month: 11, day: 30, title: '🏠 Emlak Vergisi 2. Taksit Son Günü', desc: 'Belediye / e-Devlet Emlak Vergisi 2. taksit' }
+];
+
+function nextAnnualDateISO(month, day) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let y = now.getFullYear();
+  let d = new Date(y, month - 1, day);
+  if (d < today) y++;
+  return y + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+}
+
+function openTaxCalendarModal() {
+  showModal(`
+    <form onsubmit="exportSelectedTaxCalendar(event)" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">📆 Yıllık Vergi Takvimi</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="xs muted">Size uygun vergi tarihlerini seçin; iPhone Takvim'e her yıl otomatik tekrarlayan çevrimdışı alarm olarak eklensin.</div>
+      <div class="col" style="gap:7px;">
+        ${ANNUAL_TAX_TEMPLATES.map(t => `
+          <label class="remind-opt" style="justify-content:space-between;">
+            <span class="row" style="gap:8px;">
+              <input type="checkbox" id="tc-${t.id}" checked />
+              <span>${t.title.replace(' Son Ödeme Günü', '').replace(' Son Günü', '')}</span>
+            </span>
+            <span class="xs muted">${t.day} ${SHORT_MONTHS_TR[t.month - 1]}</span>
+          </label>`).join('')}
+      </div>
+      ${renderRemindDaysPicker('tc', [7, 3, 0])}
+      <button type="submit" class="btn-primary full" style="background:#4338ca;">🔔 Seçilenleri iPhone'a Aktar (.ics)</button>
+    </form>`);
+}
+
+function exportSelectedTaxCalendar(e) {
+  e.preventDefault();
+  const remindDays = readRemindDaysPicker('tc');
+  const events = [];
+  for (const t of ANNUAL_TAX_TEMPLATES) {
+    const el = document.getElementById('tc-' + t.id);
+    if (el && el.checked) {
+      events.push({
+        date: nextAnnualDateISO(t.month, t.day),
+        title: t.title,
+        description: t.desc,
+        rrule: 'FREQ=YEARLY',
+        remindDays
+      });
+    }
+  }
+  if (!events.length) return toast('En az bir vergi dönemi seçin.');
+  closeModal();
+  downloadIcs('kasa_yillik_vergi_takvimi.ics', events);
 }
 
 // Boot app once both app.js and modules.js have loaded
