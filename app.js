@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v4.1';
+const APP_VERSION = 'v4.2';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -94,6 +94,7 @@ function normalizeState(p) {
     rentals: (Array.isArray(p.rentals) ? p.rentals : []).map(r => Object.assign({
       propertyType: 'residential', paidMonths: [], remindDays: defRemind.slice(), active: true, note: ''
     }, r)),
+    otherAssets: Array.isArray(p.otherAssets) ? p.otherAssets : [],
     priceAlerts: Array.isArray(p.priceAlerts) ? p.priceAlerts : [],
     templates: Array.isArray(p.templates) ? p.templates : [],
     settings: {
@@ -103,6 +104,7 @@ function normalizeState(p) {
       theme: (p.settings && p.settings.theme) || 'system',
       notificationsEnabled: !!(p.settings && p.settings.notificationsEnabled),
       lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null,
+      lastBackupAt: (p.settings && p.settings.lastBackupAt) || null,
       defaultRemindDays: defRemind
     }
   };
@@ -123,7 +125,7 @@ function loadState() {
 let state = loadState();
 let ui = {
   tab: 'home',
-  assetsSubTab: 'gold', // 'gold' | 'fx' | 'deposits'
+  assetsSubTab: 'gold', // 'gold' | 'fx' | 'deposits' | 'other'
   planSubTab: 'rentals', // 'rentals' | 'payments' | 'alerts'
   txMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   txTypeFilter: 'all',
@@ -158,7 +160,37 @@ function parseAmount(v) {
   if (!s) return NaN;
   if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
   else if (s.includes(',')) s = s.replace(',', '.');
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   return Number(s);
+}
+function backupDaysAgo() {
+  if (!state.settings.lastBackupAt) return null;
+  const d = daysUntil(state.settings.lastBackupAt);
+  return d === null ? null : Math.max(0, -d);
+}
+function shouldRemindBackup() {
+  const hasData = state.transactions.length + state.debts.length + state.deposits.length + state.rentals.length + state.goldItems.length + state.fxItems.length + state.otherAssets.length >= 5;
+  if (!hasData) return false;
+  const ago = backupDaysAgo();
+  return ago === null || ago >= 30;
+}
+let _pendingConfirmFn = null;
+function openConfirmModal(title, message, onConfirm) {
+  _pendingConfirmFn = onConfirm;
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <h3 style="margin:0;font-size:16px;font-weight:800;color:#dc2626;">${esc(title)}</h3>
+      <div class="xs muted">${esc(message)}</div>
+      <div class="grid-2">
+        <button type="button" class="chip" style="justify-content:center;padding:11px;" onclick="closeModal()">Vazgeç</button>
+        <button type="button" class="btn-primary full" style="background:#dc2626;" onclick="runPendingConfirm()">Evet, Sil</button>
+      </div>
+    </div>`);
+}
+function runPendingConfirm() {
+  const fn = _pendingConfirmFn;
+  _pendingConfirmFn = null;
+  if (typeof fn === 'function') fn();
 }
 function fmtMoney(amount, opts) {
   opts = opts || {};
@@ -720,18 +752,30 @@ function renderHome() {
   const goldSum = goldPortfolioSummary();
   const fxSum = fxPortfolioSummary();
   const depSum = typeof depositPortfolioSummary === 'function' ? depositPortfolioSummary() : { count: 0, totalPrincipal: 0, totalNetInterest: 0, totalMaturity: 0 };
+  const otherSum = typeof otherAssetsSummary === 'function' ? otherAssetsSummary() : { count: 0, totalValue: 0 };
   const rentSum = typeof rentalSummary === 'function' ? rentalSummary() : { count: 0, monthlyTotal: 0, collected: 0, remaining: 0, pendingCount: 0 };
-  const totalWealth = net + goldSum.totalValue + fxSum.totalValue + depSum.totalPrincipal;
-  const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0 || depSum.count > 0;
+  const totalWealth = net + goldSum.totalValue + fxSum.totalValue + depSum.totalPrincipal + otherSum.totalValue;
+  const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0 || depSum.count > 0 || otherSum.count > 0;
   const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
   const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
   const allAlerts = collectUrgentAlerts();
   const alertBuds = budgetStatuses(now).filter(b => b.isExceeded || b.isWarning);
   const activeAlertsCount = state.priceAlerts.filter(a => a.active).length;
+  const cf30 = typeof compute30DayCashflow === 'function' ? compute30DayCashflow() : null;
+  const backupWarn = shouldRemindBackup();
   const recent = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
 
   return `
     ${!storageAvailable ? '<div class="alert-box alert-amber xs"><strong>Bilgi:</strong> Bu görüntüleyici kalıcı depolamayı kısıtlıyor. Veriler için Safari Ana Ekran uygulamasını kullanın.</div>' : ''}
+
+    ${backupWarn ? `
+      <div class="alert-box alert-blue row-between">
+        <div class="grow">
+          <div class="xs extrabold blue">💾 Yedekleme Hatırlatması</div>
+          <div class="xs muted" style="margin-top:2px;">${state.settings.lastBackupAt ? ('Son yedeğinizin üzerinden ' + backupDaysAgo() + ' gün geçti.') : 'Verileriniz %100 bu telefonda duruyor; ara sıra JSON yedek almanız önerilir.'}</div>
+        </div>
+        <button class="btn-primary" style="background:#2563eb;padding:6px 10px;font-size:12px;" onclick="exportJsonBackup()">Yedekle</button>
+      </div>` : ''}
 
     <section class="hero">
       <div class="hero-top">
@@ -739,7 +783,7 @@ function renderHome() {
         <span class="hero-pill">${fmtMonthYear(now)}</span>
       </div>
       <div class="hero-amount">${fmtMoney(net)}</div>
-      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Servet (Kasa + Mevduat + Altın + Döviz): <strong>${fmtMoney(totalWealth)}</strong>${depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : ''}</div>` : ''}
+      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Varlık: <strong>${fmtMoney(totalWealth)}</strong>${depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : ''}</div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gider</div><div class="hero-stat-val" style="color:#fca5a5;">${fmtMoney(tot.expense)}</div></div>
@@ -752,6 +796,18 @@ function renderHome() {
       <button class="quick-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><span class="quick-ico" style="background:rgba(67,56,202,.15);color:#4338ca;">🏦</span><span class="quick-lbl">Mevduat</span></button>
       <button class="quick-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><span class="quick-ico" style="background:rgba(5,150,105,.15);color:#059669;">📅</span><span class="quick-lbl">Kira/Plan</span></button>
     </section>
+
+    ${cf30 && (cf30.inflow > 0 || cf30.outflow > 0) ? `
+      <button class="card card-pad row-between" style="text-align:left;width:100%;" onclick="switchTab('reports')">
+        <div class="grow">
+          <div class="xs bold">🔮 Önümüzdeki 30 Gün Tahmini Kasa</div>
+          <div class="xs muted" style="margin-top:2px;">Girecek: <span class="green bold">+${fmtMoney(cf30.inflow)}</span> • Çıkacak: <span class="red bold">−${fmtMoney(cf30.outflow)}</span></div>
+        </div>
+        <div style="text-align:right;flex-shrink:0;">
+          <div class="extrabold tabular ${cf30.projected >= 0 ? 'green' : 'red'}">${fmtMoney(cf30.projected)}</div>
+          <div class="xs muted">Detay ›</div>
+        </div>
+      </button>` : ''}
 
     <!-- Unified Upcoming Reminders & Alerts Banner -->
     ${allAlerts.length ? `
@@ -1037,16 +1093,17 @@ async function shareDebtSummary(debtId) {
   }
 }
 
-// ---- Assets Screen (Gold + FX + Deposits) ----
+// ---- Assets Screen (Gold + FX + Deposits + Other/Stocks) ----
 function renderAssets() {
   const sub = ui.assetsSubTab || 'gold';
   return `
-    <div class="seg">
+    <div class="seg seg-4">
       <button class="${sub === 'gold' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='gold';render()">🪙 Altın</button>
       <button class="${sub === 'fx' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='fx';render()">💱 Döviz</button>
       <button class="${sub === 'deposits' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='deposits';render()">🏦 Mevduat</button>
+      <button class="${sub === 'other' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='other';render()">🏘️ Diğer</button>
     </div>
-    ${sub === 'gold' ? renderGoldSection() : sub === 'fx' ? renderFxSection() : (typeof renderDepositsSection === 'function' ? renderDepositsSection() : '')}`;
+    ${sub === 'gold' ? renderGoldSection() : sub === 'fx' ? renderFxSection() : sub === 'deposits' ? (typeof renderDepositsSection === 'function' ? renderDepositsSection() : '') : (typeof renderOtherAssetsSection === 'function' ? renderOtherAssetsSection() : '')}`;
 }
 
 function renderGoldSection() {
@@ -1235,6 +1292,7 @@ function renderReports() {
     else cardDebt += Math.abs(b);
   }
   const depSum = typeof depositPortfolioSummary === 'function' ? depositPortfolioSummary() : { totalPrincipal: 0, totalNetInterest: 0 };
+  const otherSum = typeof otherAssetsSummary === 'function' ? otherAssetsSummary() : { count: 0, totalValue: 0 };
   const goldSum = goldPortfolioSummary();
   const fxSum = fxPortfolioSummary();
   const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
@@ -1244,7 +1302,8 @@ function renderReports() {
     { name: 'Kasa & Banka', color: '#0f6b5b', amount: cashPos },
     { name: 'Vadeli Mevduat', color: '#4338ca', amount: depSum.totalPrincipal },
     { name: 'Altın & Bilezik', color: '#d97706', amount: goldSum.totalValue },
-    { name: 'Döviz', color: '#2563eb', amount: fxSum.totalValue }
+    { name: 'Döviz', color: '#2563eb', amount: fxSum.totalValue },
+    { name: 'Sabit Varlık & Borsa', color: '#0f766e', amount: otherSum.totalValue }
   ].filter(w => w.amount > 0);
   const grossAssets = wealthParts.reduce((s, w) => s + w.amount, 0);
   const totalDebts = cardDebt + openPay;
@@ -1263,6 +1322,11 @@ function renderReports() {
   }
 
   return `
+    <div class="row-between">
+      <span class="xs muted bold">Finansal Özet & Analiz</span>
+      <button class="chip active" onclick="exportPrintableReport()">📄 PDF / Yazdır</button>
+    </div>
+
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
         <h2 class="sec-title">Toplam Servet Dağılımı</h2>
@@ -1274,14 +1338,16 @@ function renderReports() {
           <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${w.color};"></span>${w.name}</span><span class="bold tabular">${pct.toFixed(1)}% • ${fmtMoney(w.amount)}</span></div>
           <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${pct}%;background:${w.color};"></div></div>
         </div>`;
-      }).join('') : '<div class="xs muted">Kasa, mevduat, altın veya döviz ekledikçe servet dağılımınız burada grafikleşir.</div>'}
+      }).join('') : '<div class="xs muted">Kasa, mevduat, altın, döviz veya sabit varlık ekledikçe servet dağılımınız burada grafikleşir.</div>'}
       <div class="calc-preview" style="margin-top:4px;">
-        <div class="row-between xs"><span class="muted">Brüt Varlıklar (Kasa + Mevduat + Altın + Döviz):</span><span class="bold tabular">${fmtMoney(grossAssets)}</span></div>
+        <div class="row-between xs"><span class="muted">Brüt Varlıklar:</span><span class="bold tabular">${fmtMoney(grossAssets)}</span></div>
         ${openRec > 0 ? `<div class="row-between xs"><span class="muted">+ Açık Alacaklarım:</span><span class="bold green tabular">${fmtMoney(openRec, { showPlus: true })}</span></div>` : ''}
         ${totalDebts > 0 ? `<div class="row-between xs"><span class="muted">− Toplam Borçlar (Kart + Borçlarım):</span><span class="bold red tabular">−${fmtMoney(totalDebts)}</span></div>` : ''}
         <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:6px;"><span class="bold">Gerçek Net Servet:</span><span class="extrabold tabular ${realNetWorth >= 0 ? 'green' : 'red'}" style="font-size:14px;">${fmtMoney(realNetWorth)}</span></div>
       </div>
     </div>
+
+    ${typeof renderCashflow30Card === 'function' ? renderCashflow30Card() : ''}
 
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
@@ -1346,6 +1412,7 @@ function renderSettings() {
   const activeRentCount = state.rentals.filter(r => r.active !== false).length;
   const activeRecCount = state.recurring.filter(r => r.active).length;
   const activeAlertCount = state.priceAlerts.filter(a => a.active).length;
+  const lastBkp = state.settings.lastBackupAt ? ('Son yedek: ' + fmtDateShort(state.settings.lastBackupAt)) : 'Henüz yedek alınmadı';
   return `
     <div class="col">
       <div class="row-between"><h2 class="sec-title">Kasalar & Kredi Kartları</h2><button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button></div>
@@ -1365,7 +1432,8 @@ function renderSettings() {
       <h2 class="sec-title">Finans Modülleri, Vergi & Planlama</h2>
       <div class="card divide">
         <button class="list-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><div><div class="bold">🏦 Vadeli Mevduat / Faiz Takibi</div><div class="xs muted">${activeDepCount ? activeDepCount + ' aktif vadeli mevduat' : 'Banka, ana para, faiz & vade sonu takibi'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & aylık tahsilat hatırlatması'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.assetsSubTab='other';switchTab('assets')"><div><div class="bold">🏘️ Sabit Varlıklar & Borsa / Fon</div><div class="xs muted">${state.otherAssets.length ? state.otherAssets.length + ' kayıtlı varlık / hisse / fon' : 'Ev, arsa, araç, BIST/TEFAS ekle'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & 12 aylık ödeme takvimi'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 resmi GİB dilimleri, Götürü vs Gerçek Gider, Mart & Temmuz taksit</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openTaxCalendarModal()"><div><div class="bold">📆 Yıllık Vergi Takvimi (MTV / Emlak / Kira)</div><div class="xs muted">Ocak, Mart, Mayıs, Temmuz, Kasım tek tıkla iPhone alarmı</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
@@ -1401,13 +1469,15 @@ function renderSettings() {
     </div>
 
     <div class="col">
-      <h2 class="sec-title">Yedekleme & Dışa Aktarma</h2>
+      <h2 class="sec-title">Yedekleme, PDF & Dışa Aktarma</h2>
       <div class="card divide">
-        <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, mevduat, kira, borç, altın ve döviz</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
+        <button class="list-btn" onclick="exportPrintableReport()"><div><div class="bold">📄 Aylık Özet PDF / Yazdır</div><div class="xs muted">Net servet, nakit akışı, mevduat ve kira raporu</div></div><span class="xs extrabold indigo">PDF</span></button>
+        <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">${lastBkp}</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
         <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Eski veya yeni yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
         <button class="list-btn" onclick="exportTransactionsCsv()"><div><div class="bold">İşlemleri CSV (Excel) İndir</div><div class="xs muted">Gelir, gider ve transfer tablosu</div></div><span class="xs extrabold green">CSV</span></button>
         <button class="list-btn" onclick="exportDepositsCsv()"><div><div class="bold">Vadeli Mevduatları CSV İndir</div><div class="xs muted">Banka, ana para, net faiz ve vade listesi</div></div><span class="xs extrabold indigo">CSV</span></button>
         <button class="list-btn" onclick="exportRentalsCsv()"><div><div class="bold">Kira Gelirlerini CSV İndir</div><div class="xs muted">Mülk, kiracı ve aylık kira tablosu</div></div><span class="xs extrabold green">CSV</span></button>
+        <button class="list-btn" onclick="exportOtherAssetsCsv()"><div><div class="bold">Sabit Varlık & Borsa CSV İndir</div><div class="xs muted">Gayrimenkul, araç, hisse ve fon portföyü</div></div><span class="xs extrabold" style="color:#0f766e;">CSV</span></button>
         <button class="list-btn" onclick="exportDebtsCsv()"><div><div class="bold">Borç & Alacakları CSV İndir</div><div class="xs muted">Kişi bazlı vade ve kalan raporu</div></div><span class="xs extrabold amber">CSV</span></button>
         <button class="list-btn" onclick="exportGoldCsv()"><div><div class="bold">Altın & Bilezikleri CSV İndir</div><div class="xs muted">Gram, has gram, değer ve kâr/zarar</div></div><span class="xs extrabold amber">CSV</span></button>
         <button class="list-btn" onclick="exportFxCsv()"><div><div class="bold">Döviz Portföyünü CSV İndir</div><div class="xs muted">USD, EUR, GBP, CHF tablosu</div></div><span class="xs extrabold blue">CSV</span></button>
@@ -1535,7 +1605,10 @@ function submitTx(e, editId) {
   }
   saveState(); closeModal(); render();
 }
-function deleteTx(id) { state.transactions = state.transactions.filter(t => t.id !== id); saveState(); closeModal(); render(); toast('İşlem silindi.'); }
+function deleteTx(id, confirmed) {
+  if (!confirmed) return openConfirmModal('İşlemi Sil', 'Bu gelir/gider kaydı kalıcı olarak silinecek. Emin misiniz?', () => deleteTx(id, true));
+  state.transactions = state.transactions.filter(t => t.id !== id); saveState(); closeModal(); render(); toast('İşlem silindi.');
+}
 
 // ---- Account Modal (with Credit Card Limit & Statement/Due Days!) ----
 function toggleAccountCcFields(type) {
@@ -1593,8 +1666,9 @@ function submitAccount(e, editId) {
   } else state.accounts.push({ id: uid('acc'), name, type, initialBalance, color, creditLimit, statementDay, dueDay });
   saveState(); closeModal(); render(); toast('Hesap kaydedildi.');
 }
-function deleteAccount(id) {
+function deleteAccount(id, confirmed) {
   if (state.accounts.length <= 1) return;
+  if (!confirmed) return openConfirmModal('Hesabı Sil', 'Bu hesap ve bağlı işlemleri kalıcı olarak silinecek. Emin misiniz?', () => deleteAccount(id, true));
   state.accounts = state.accounts.filter(a => a.id !== id);
   state.transactions = state.transactions.filter(t => t.accountId !== id && t.toAccountId !== id);
   saveState(); closeModal(); render(); toast('Hesap silindi.');
@@ -1642,7 +1716,10 @@ function submitDebt(e, editId) {
   } else state.debts.unshift({ id: uid('debt'), direction, personName, totalAmount, paidAmount: 0, dueDate, note, remindDays, isSettled: false, payments: [] });
   saveState(); closeModal(); render(); toast('Borç/Alacak kaydedildi.');
 }
-function deleteDebt(id) { state.debts = state.debts.filter(d => d.id !== id); saveState(); closeModal(); render(); toast('Kayıt silindi.'); }
+function deleteDebt(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Borç/Alacak Sil', 'Bu borç/alacak kaydı kalıcı olarak silinecek. Emin misiniz?', () => deleteDebt(id, true));
+  state.debts = state.debts.filter(d => d.id !== id); saveState(); closeModal(); render(); toast('Kayıt silindi.');
+}
 
 function openDebtPayModal(debtId) {
   const d = state.debts.find(x => x.id === debtId); if (!d) return;
@@ -1806,7 +1883,10 @@ function executeRecurring(id) {
   toast('"' + r.title + instLabel + '" kasaya işlendi.');
 }
 function skipRecurring(id) { const r = state.recurring.find(x => x.id === id); if (!r) return; r.nextDueDate = advanceDate(r.nextDueDate, r.frequency); saveState(); closeModal(); render(); toast('Bu dönem atlandı.'); }
-function deleteRecurring(id) { state.recurring = state.recurring.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Ödeme / Kredi kaydı silindi.'); }
+function deleteRecurring(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Ödeme / Kredi Sil', 'Bu planlı ödeme veya kredi kaydı silinecek. Emin misiniz?', () => deleteRecurring(id, true));
+  state.recurring = state.recurring.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Ödeme / Kredi kaydı silindi.');
+}
 
 // ---- Budget Modal ----
 function openBudgetModal(editId) {
@@ -2022,7 +2102,10 @@ function submitGoldItem(e, editId) {
   }
   saveState(); closeModal(); render(); toast('Altın kaydı kaydedildi.');
 }
-function deleteGoldItem(id) { state.goldItems = state.goldItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Altın kaydı silindi.'); }
+function deleteGoldItem(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Altın Kaydını Sil', 'Bu altın/bilezik kaydı portföyden silinecek. Emin misiniz?', () => deleteGoldItem(id, true));
+  state.goldItems = state.goldItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Altın kaydı silindi.');
+}
 
 function openGoldSellModal(itemId) {
   const item = state.goldItems.find(x => x.id === itemId); if (!item) return;
@@ -2133,7 +2216,10 @@ function submitFxItem(e, editId) {
   }
   saveState(); closeModal(); render(); toast('Döviz kaydı kaydedildi.');
 }
-function deleteFxItem(id) { state.fxItems = state.fxItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Döviz kaydı silindi.'); }
+function deleteFxItem(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Döviz Kaydını Sil', 'Bu döviz kaydı portföyden silinecek. Emin misiniz?', () => deleteFxItem(id, true));
+  state.fxItems = state.fxItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Döviz kaydı silindi.');
+}
 
 function openFxSellModal(itemId) {
   const item = state.fxItems.find(x => x.id === itemId); if (!item) return;
@@ -2248,7 +2334,10 @@ function downloadBlob(name, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function exportJsonBackup() {
+  state.settings.lastBackupAt = todayISO();
+  saveState();
   downloadBlob('kasa_defterim_yedek_' + todayISO() + '.json', JSON.stringify({ app: 'kasa_defterim_local', version: 4, exportedAt: new Date().toISOString(), state }, null, 2), 'application/json');
+  render();
   toast('JSON yedeği indirildi.');
 }
 function csvEsc(v) { const s = String(v == null ? '' : v).replace(/[\r\n]+/g, ' '); return /[;",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }

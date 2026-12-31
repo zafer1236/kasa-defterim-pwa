@@ -215,8 +215,24 @@ html.theme-dark .indigo { color: #818cf8; }
 
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 15px; background: var(--soft); }
 .seg-2 { grid-template-columns: repeat(2, 1fr); }
-.seg button { padding: 8px 6px; border-radius: 11px; font-size: 12px; font-weight: 700; }
+.seg-4 { grid-template-columns: repeat(4, 1fr); }
+.seg button { padding: 8px 4px; border-radius: 11px; font-size: 12px; font-weight: 700; }
 .seg button.active { background: #0f6b5b; color: #fff; }
+
+.hero-other {
+  background: linear-gradient(135deg, #334155 0%, #475569 55%, #0f766e 100%);
+  color: #fff; border-radius: 24px; padding: 20px;
+  box-shadow: 0 10px 24px rgba(51,65,85,0.24);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.month-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.month-pill {
+  padding: 5px 2px; border-radius: 8px; font-size: 11px; font-weight: 700; text-align: center;
+  border: 1px solid var(--card-bd); background: var(--soft); color: var(--muted);
+}
+.month-pill.paid { background: rgba(22,163,74,0.18); border-color: rgba(22,163,74,0.45); color: #16a34a; }
+.month-pill.cur { border-color: #d97706; color: #d97706; }
+.month-pill.cur.paid { background: #16a34a; border-color: #16a34a; color: #fff; }
 
 .progress { width: 100%; height: 7px; border-radius: 999px; background: var(--soft); overflow: hidden; }
 .progress-fill { height: 100%; border-radius: 999px; }

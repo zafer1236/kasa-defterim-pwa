@@ -157,6 +157,14 @@ function renderDepositsSection() {
       <button class="btn-primary full" onclick="exportAllDepositsCalendar()">🔔 Tümünü iPhone'a Aktar</button>
     </div>
 
+    <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(67,56,202,0.32);" onclick="openDepositCompareModal()">
+      <div>
+        <div class="xs bold indigo">⚖️ Bileşik Faiz & Vade Kıyaslama Aracı</div>
+        <div class="xs muted" style="margin-top:2px;">32 gün %45 bileşik mi, 92 gün %43 mü daha kârlı? Anında kıyasla</div>
+      </div>
+      <span class="bold indigo">›</span>
+    </button>
+
     <div class="col" style="gap:9px;">
       <div class="row-between">
         <h2 class="sec-title">Aktif Vadeli Mevduatlar</h2>
@@ -404,7 +412,8 @@ function submitDeposit(e, editId) {
   toast('Vadeli mevduat kaydedildi! 🔔 Alarm butonuyla iPhone\'a ekleyebilirsiniz.');
 }
 
-function deleteDeposit(id) {
+function deleteDeposit(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Vadeli Mevduatı Sil', 'Bu vadeli mevduat kaydı silinecek. Emin misiniz?', () => deleteDeposit(id, true));
   state.deposits = state.deposits.filter(x => x.id !== id);
   saveState(); closeModal(); render(); toast('Vadeli mevduat silindi.');
 }
@@ -588,6 +597,17 @@ function renderRentalsSection() {
               </div>
             </div>
             ${r.increaseMonth ? `<div class="xs muted">📈 Yıllık artış ayı: <strong>${MONTHS_TR[r.increaseMonth - 1]}</strong></div>` : ''}
+            <div class="col" style="gap:4px;">
+              <div class="row-between" style="font-size:11px;"><span class="muted">${now.getFullYear()} Ödeme Takvimi (dokun → işaretle)</span><span class="bold green">${SHORT_MONTHS_TR.filter((_, i) => (r.paidMonths || []).includes(now.getFullYear() + '-' + String(i + 1).padStart(2, '0'))).length}/12 ay</span></div>
+              <div class="month-grid">
+                ${SHORT_MONTHS_TR.map((lbl, idx) => {
+                  const mKey = now.getFullYear() + '-' + String(idx + 1).padStart(2, '0');
+                  const isPaidM = Array.isArray(r.paidMonths) && r.paidMonths.includes(mKey);
+                  const isCurM = idx === now.getMonth();
+                  return `<button type="button" class="month-pill ${isPaidM ? 'paid' : ''} ${isCurM ? 'cur' : ''}" onclick="toggleRentalMonth('${r.id}','${mKey}')" title="${MONTHS_TR[idx]} ${now.getFullYear()}">${isPaidM ? '✓ ' : ''}${lbl}</button>`;
+                }).join('')}
+              </div>
+            </div>
             <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
               <span class="muted">🔔 ${formatRemindSummary(r.remindDays)}</span>
               <div class="row" style="gap:5px;">
@@ -673,7 +693,8 @@ function submitRental(e, editId) {
   saveState(); closeModal(); render(); toast('Kira geliri kaydedildi.');
 }
 
-function deleteRental(id) {
+function deleteRental(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Kira Kaydını Sil', 'Bu mülk / kira kaydı silinecek. Emin misiniz?', () => deleteRental(id, true));
   state.rentals = state.rentals.filter(x => x.id !== id);
   saveState(); closeModal(); render(); toast('Kira kaydı silindi.');
 }
@@ -1539,6 +1560,471 @@ function exportSelectedTaxCalendar(e) {
   if (!events.length) return toast('En az bir vergi dönemi seçin.');
   closeModal();
   downloadIcs('kasa_yillik_vergi_takvimi.ics', events);
+}
+
+// ============================================================================
+// 10. 12 AYLIK KİRA ÖDEME TAKVİMİ (GEÇMİŞ / GELECEK AY İŞARETLEME)
+// ============================================================================
+function toggleRentalMonth(rentId, monthKey) {
+  const r = state.rentals.find(x => x.id === rentId); if (!r) return;
+  if (!Array.isArray(r.paidMonths)) r.paidMonths = [];
+  const exists = r.paidMonths.includes(monthKey);
+  const [yy, mm] = monthKey.split('-').map(Number);
+  const monthLabel = MONTHS_TR[(mm || 1) - 1] + ' ' + yy;
+
+  if (exists) {
+    r.paidMonths = r.paidMonths.filter(m => m !== monthKey);
+    if (r.lastTxByMonth && r.lastTxByMonth[monthKey]) {
+      const txId = r.lastTxByMonth[monthKey];
+      state.transactions = state.transactions.filter(t => t.id !== txId);
+      delete r.lastTxByMonth[monthKey];
+    }
+    saveState(); render();
+    toast(`${r.propertyName} — ${monthLabel} ödenmedi olarak işaretlendi.`);
+    return;
+  }
+
+  r.paidMonths.push(monthKey);
+  const txId = uid('tx');
+  r.lastTxByMonth = r.lastTxByMonth || {};
+  r.lastTxByMonth[monthKey] = txId;
+  const txDate = rentalDueISOForMonth(r.dueDay, yy, (mm || 1) - 1);
+  state.transactions.unshift({
+    id: txId, type: 'income', amount: r.amount, accountId: r.accountId || state.accounts[0]?.id,
+    toAccountId: null, categoryId: 'c_rent_in',
+    title: 'Kira Geliri: ' + r.propertyName,
+    note: monthLabel + (r.tenantName ? (' • Kiracı: ' + r.tenantName) : ''),
+    date: txDate
+  });
+  saveState(); render();
+  toast(`${r.propertyName} — ${monthLabel} tahsil edildi ve kasaya işlendi!`);
+}
+
+// ============================================================================
+// 11. ÖNÜMÜZDEKİ 30 GÜN NAKİT AKIŞI PROJEKSİYONU
+// ============================================================================
+function compute30DayCashflow() {
+  const now = new Date();
+  const curCash = totalNetBalance();
+  const inflows = [];
+  const outflows = [];
+
+  // 1. Unpaid rentals due within next 30 days (including overdue this month)
+  for (const r of state.rentals) {
+    if (r.active === false) continue;
+    const dueThis = rentalCurrentDueISO(r);
+    const diffThis = daysUntil(dueThis);
+    if (!isRentalPaidThisMonth(r) && diffThis !== null && diffThis <= 30) {
+      inflows.push({ label: '🏠 Kira: ' + r.propertyName, amount: Number(r.amount) || 0, date: dueThis });
+    } else {
+      const nextDue = addMonthsISO(dueThis, 1);
+      const diffNext = daysUntil(nextDue);
+      if (diffNext !== null && diffNext >= 0 && diffNext <= 30) {
+        inflows.push({ label: '🏠 Kira: ' + r.propertyName, amount: Number(r.amount) || 0, date: nextDue });
+      }
+    }
+  }
+
+  // 2. Active deposits maturing within next 30 days (net interest inflow)
+  for (const dep of state.deposits) {
+    if (dep.status === 'closed') continue;
+    const m = depositMetrics(dep);
+    if (m.daysLeft !== null && m.daysLeft >= -7 && m.daysLeft <= 30 && m.netInterest > 0) {
+      inflows.push({ label: '🏦 Mevduat Faizi: ' + dep.bankName, amount: m.netInterest, date: m.maturityDate });
+    }
+  }
+
+  // 3. Open debts & receivables due within next 30 days (including overdue)
+  for (const d of state.debts) {
+    if (d.isSettled || !d.dueDate) continue;
+    const diff = daysUntil(d.dueDate);
+    if (diff !== null && diff <= 30) {
+      const rem = debtRemaining(d);
+      if (rem <= 0) continue;
+      if (d.direction === 'receivable') inflows.push({ label: 'Alacak: ' + d.personName, amount: rem, date: d.dueDate });
+      else outflows.push({ label: 'Borç: ' + d.personName, amount: rem, date: d.dueDate });
+    }
+  }
+
+  // 4. Active recurring income / bills / loans within next 30 days
+  for (const r of state.recurring) {
+    if (!r.active) continue;
+    const diff = daysUntil(r.nextDueDate);
+    if (diff !== null && diff <= 30) {
+      const k = RECURRING_KINDS[r.kind || 'bill'] || RECURRING_KINDS.other;
+      if (r.type === 'income') inflows.push({ label: k.icon + ' ' + r.title, amount: Number(r.amount) || 0, date: r.nextDueDate });
+      else outflows.push({ label: k.icon + ' ' + r.title, amount: Number(r.amount) || 0, date: r.nextDueDate });
+    }
+  }
+
+  // 5. Credit card debt with due day within 30 days
+  for (const a of state.accounts) {
+    if (a.type !== 'credit_card') continue;
+    const bal = accountBalance(a.id);
+    if (bal < 0 && a.dueDay) {
+      const due = nextDayOfMonthISO(a.dueDay);
+      const diff = daysUntil(due);
+      if (diff !== null && diff <= 30) {
+        outflows.push({ label: '💳 Kart Ekstresi: ' + a.name, amount: Math.abs(bal), date: due });
+      }
+    }
+  }
+
+  const inflow = inflows.reduce((s, x) => s + x.amount, 0);
+  const outflow = outflows.reduce((s, x) => s + x.amount, 0);
+  const projected = curCash + inflow - outflow;
+  return { curCash, inflow, outflow, netDelta: inflow - outflow, projected, inflows, outflows };
+}
+
+function renderCashflow30Card() {
+  const cf = compute30DayCashflow();
+  return `
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <h2 class="sec-title">🔮 Önümüzdeki 30 Gün Nakit Akışı</h2>
+        <span class="xs bold ${cf.netDelta >= 0 ? 'green' : 'red'}">${fmtMoney(cf.netDelta, { showPlus: true })}</span>
+      </div>
+      <div class="grid-3" style="text-align:center;background:var(--soft);border-radius:14px;padding:10px;">
+        <div><div class="xs muted">Girecek</div><div class="xs extrabold green tabular">+${fmtMoney(cf.inflow)}</div></div>
+        <div><div class="xs muted">Çıkacak</div><div class="xs extrabold red tabular">−${fmtMoney(cf.outflow)}</div></div>
+        <div><div class="xs muted">30g Tahmini</div><div class="xs extrabold tabular ${cf.projected >= 0 ? 'green' : 'red'}">${fmtMoney(cf.projected)}</div></div>
+      </div>
+      ${(cf.inflows.length || cf.outflows.length) ? `
+        <div class="col" style="gap:4px;">
+          ${cf.inflows.slice(0, 4).map(x => `<div class="row-between xs"><span class="truncate">${esc(x.label)} <span class="muted">(${fmtDateShort(x.date)})</span></span><span class="bold green tabular">+${fmtMoney(x.amount)}</span></div>`).join('')}
+          ${cf.outflows.slice(0, 4).map(x => `<div class="row-between xs"><span class="truncate">${esc(x.label)} <span class="muted">(${fmtDateShort(x.date)})</span></span><span class="bold red tabular">−${fmtMoney(x.amount)}</span></div>`).join('')}
+        </div>` : '<div class="xs muted">Kira, mevduat, kredi veya vade ekledikçe 30 günlük nakit akışı burada otomatik hesaplanır.</div>'}
+    </div>`;
+}
+
+// ============================================================================
+// 12. SABİT VARLIKLAR & BORSA / YATIRIM FONU PORTFÖYÜ (otherAssets)
+// ============================================================================
+const OTHER_ASSET_KINDS = {
+  real_estate: { label: 'Gayrimenkul (Ev/Arsa)', icon: '🏠', color: '#0f766e' },
+  vehicle: { label: 'Araç', icon: '🚗', color: '#475569' },
+  stock: { label: 'Borsa / Hisse', icon: '📈', color: '#16a34a' },
+  fund: { label: 'Yatırım Fonu / BES', icon: '📊', color: '#2563eb' },
+  other: { label: 'Diğer Varlık', icon: '💎', color: '#7c3aed' }
+};
+
+function otherAssetValue(item) {
+  return (Number(item.quantity) || 1) * (Number(item.unitPrice) || 0);
+}
+function otherAssetCost(item) {
+  const b = Number(item.buyUnitPrice) || 0;
+  return b > 0 ? (Number(item.quantity) || 1) * b : 0;
+}
+function otherAssetsSummary() {
+  let totalValue = 0, totalCost = 0, costedValue = 0;
+  for (const it of state.otherAssets) {
+    const v = otherAssetValue(it), c = otherAssetCost(it);
+    totalValue += v;
+    if (c > 0) { totalCost += c; costedValue += v; }
+  }
+  const profit = totalCost > 0 ? (costedValue - totalCost) : null;
+  const profitPct = totalCost > 0 ? ((costedValue - totalCost) / totalCost) * 100 : null;
+  return { count: state.otherAssets.length, totalValue, totalCost, profit, profitPct };
+}
+
+function renderOtherAssetsSection() {
+  const sum = otherAssetsSummary();
+  const list = state.otherAssets;
+  return `
+    <section class="hero-other">
+      <div class="hero-top">
+        <span style="opacity:.92;font-weight:700;">Sabit Varlıklar & Borsa / Fon</span>
+        <span class="hero-pill">${sum.count} kayıt</span>
+      </div>
+      <div class="hero-amount">${fmtMoney(sum.totalValue)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Kayıt Sayısı</div><div class="hero-stat-val">${sum.count} varlık</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Tahmini Kâr / Zarar</div><div class="hero-stat-val" style="color:${sum.profit === null ? '#e2e8f0' : (sum.profit >= 0 ? '#bbf7d0' : '#fecaca')};">${sum.profit === null ? 'Maliyet yok' : (fmtMoney(sum.profit, { showPlus: true }) + ' (' + (sum.profitPct >= 0 ? '+' : '') + sum.profitPct.toFixed(1) + '%)')}</div></div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#0f766e;" onclick="openOtherAssetModal()">+ Varlık / Hisse Ekle</button>
+      <button class="btn-primary full" onclick="exportOtherAssetsCsv()">CSV Dışa Aktar</button>
+    </div>
+
+    <div class="col" style="gap:9px;">
+      ${list.length ? list.map(it => {
+        const k = OTHER_ASSET_KINDS[it.category] || OTHER_ASSET_KINDS.other;
+        const val = otherAssetValue(it), cost = otherAssetCost(it), prof = cost > 0 ? (val - cost) : null;
+        return `
+          <div class="card card-pad col" style="gap:8px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openOtherAssetModal('${it.id}')">
+                <div class="tx-badge" style="background:${k.color}20;color:${k.color};font-size:18px;">${k.icon}</div>
+                <div class="grow">
+                  <div class="bold truncate">${esc(it.title)}</div>
+                  <div class="xs muted truncate">${k.label}${Number(it.quantity) !== 1 ? (' • ' + Number(it.quantity).toLocaleString('tr-TR') + ' adet/lot') : ''}${it.note ? ' • ' + esc(it.note) : ''}</div>
+                </div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular">${fmtMoney(val)}</div>
+                ${prof !== null ? `<div class="xs bold tabular ${prof >= 0 ? 'green' : 'red'}">${fmtMoney(prof, { showPlus: true })}</div>` : `<div class="xs muted">${fmtDateShort(it.date)}</div>`}
+              </div>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz sabit varlık veya hisse/fon kaydı yok</div>
+          <div class="xs muted" style="margin-top:4px;">Ev, arsa, araç tahmini değerinizi veya BIST hisse / TEFAS fon portföyünüzü ekleyip Gerçek Net Servet grafiğinizde görebilirsiniz.</div>
+        </div>`}
+    </div>`;
+}
+
+function openOtherAssetModal(editId) {
+  const it = editId ? state.otherAssets.find(x => x.id === editId) : null;
+  showModal(`
+    <form onsubmit="submitOtherAsset(event,'${it ? it.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${it ? 'Varlığı Düzenle' : 'Yeni Varlık / Hisse / Fon'}</h3>
+        <div class="row">
+          ${it ? `<button type="button" class="btn-danger-soft" onclick="deleteOtherAsset('${it.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-lbl">Varlık Kategorisi</label>
+        <select id="oa-cat">
+          ${Object.entries(OTHER_ASSET_KINDS).map(([k, v]) => `<option value="${k}" ${(it ? it.category : 'real_estate') === k ? 'selected' : ''}>${v.icon} ${v.label}</option>`).join('')}
+        </select>
+      </div>
+      <div><label class="field-lbl">Ad / Açıklama</label><input id="oa-title" required value="${esc(it ? it.title : '')}" placeholder="Örn: Kadıköy Daire, 2023 Corolla, THYAO, BES Fon" /></div>
+      <div class="grid-3">
+        <div><label class="field-lbl">Adet / Lot</label><input id="oa-qty" required type="text" inputmode="decimal" value="${it ? String(it.quantity).replace('.', ',') : '1'}" /></div>
+        <div><label class="field-lbl">Güncel Birim (${state.settings.currency})</label><input id="oa-price" required type="text" inputmode="decimal" value="${it ? String(it.unitPrice).replace('.', ',') : ''}" placeholder="Örn: 4.500.000" /></div>
+        <div><label class="field-lbl">Alış Birim</label><input id="oa-buy" type="text" inputmode="decimal" value="${it && it.buyUnitPrice ? String(it.buyUnitPrice).replace('.', ',') : ''}" placeholder="İsteğe bağlı" /></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Tarih</label><input id="oa-date" type="date" value="${it && it.date ? it.date : todayISO()}" /></div>
+        <div><label class="field-lbl">Not</label><input id="oa-note" value="${esc(it ? it.note : '')}" placeholder="İsteğe bağlı" /></div>
+      </div>
+      <button type="submit" class="btn-primary full" style="background:#0f766e;">Kaydet</button>
+    </form>`);
+}
+
+function submitOtherAsset(e, editId) {
+  e.preventDefault();
+  const category = document.getElementById('oa-cat').value;
+  const title = document.getElementById('oa-title').value.trim();
+  const quantity = parseAmount(document.getElementById('oa-qty').value);
+  const unitPrice = parseAmount(document.getElementById('oa-price').value);
+  const buyVal = parseAmount(document.getElementById('oa-buy').value);
+  const buyUnitPrice = (buyVal && buyVal > 0) ? buyVal : 0;
+  const date = document.getElementById('oa-date').value || todayISO();
+  const note = document.getElementById('oa-note').value.trim();
+  if (!title || !quantity || quantity <= 0 || !unitPrice || unitPrice <= 0) return toast('Geçerli ad, adet ve güncel değer girin.');
+  const obj = { id: editId || uid('oa'), category, title, quantity, unitPrice, buyUnitPrice, date, note };
+  if (editId) { const i = state.otherAssets.findIndex(x => x.id === editId); if (i >= 0) state.otherAssets[i] = obj; }
+  else state.otherAssets.unshift(obj);
+  saveState(); closeModal(); render(); toast('Varlık kaydedildi.');
+}
+
+function deleteOtherAsset(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Varlığı Sil', 'Bu varlık kaydı portföyden silinecek. Emin misiniz?', () => deleteOtherAsset(id, true));
+  state.otherAssets = state.otherAssets.filter(x => x.id !== id);
+  saveState(); closeModal(); render(); toast('Varlık silindi.');
+}
+
+function exportOtherAssetsCsv() {
+  if (!state.otherAssets.length) return toast('Dışa aktarılacak varlık kaydı yok.');
+  const lines = ['\uFEFFKategori;Başlık;Adet/Lot;Güncel Birim;Toplam Değer;Alış Maliyeti;Kâr/Zarar;Tarih;Not'];
+  for (const it of state.otherAssets) {
+    const k = OTHER_ASSET_KINDS[it.category] || OTHER_ASSET_KINDS.other;
+    const val = otherAssetValue(it), cost = otherAssetCost(it), prof = cost > 0 ? (val - cost) : 0;
+    lines.push([k.label, csvEsc(it.title), String(it.quantity).replace('.', ','), Number(it.unitPrice).toFixed(2).replace('.', ','), val.toFixed(2).replace('.', ','), cost.toFixed(2).replace('.', ','), prof.toFixed(2).replace('.', ','), it.date || '', csvEsc(it.note || '')].join(';'));
+  }
+  downloadBlob('kasa_sabit_varlik_borsa_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Sabit varlık / borsa portföyü CSV olarak indirildi.');
+}
+
+// ============================================================================
+// 13. VADELİ MEVDUAT BİLEŞİK FAİZ & VADE KIYASLAMA ARACI
+// ============================================================================
+function computeCompoundPlan(principal, totalDays, termDays, annualRate, taxRate) {
+  const safeTerm = Math.max(1, Number(termDays) || 32);
+  const fullCycles = Math.floor(totalDays / safeTerm);
+  const remDays = totalDays % safeTerm;
+  let bal = Math.max(0, Number(principal) || 0);
+  const netRateFactor = (Number(annualRate) / 100) * (1 - (Number(taxRate) / 100));
+  for (let i = 0; i < fullCycles; i++) {
+    bal += bal * netRateFactor * (safeTerm / 365);
+  }
+  if (remDays > 0) {
+    bal += bal * netRateFactor * (remDays / 365);
+  }
+  const profit = bal - principal;
+  const effAnnualPct = principal > 0 && totalDays > 0 ? (profit / principal) * (365 / totalDays) * 100 : 0;
+  return { finalBalance: bal, profit, cycles: fullCycles, effAnnualPct };
+}
+
+function updateDepositComparePreview() {
+  const box = document.getElementById('dc-preview');
+  if (!box) return;
+  const principal = parseAmount(document.getElementById('dc-principal')?.value) || 0;
+  const months = Math.max(1, parseInt(document.getElementById('dc-months')?.value || '6', 10) || 6);
+  const totalDays = Math.round(months * 30.4167);
+  const dA = Math.max(1, parseInt(document.getElementById('dc-days-a')?.value || '32', 10) || 32);
+  const rA = parseAmount(document.getElementById('dc-rate-a')?.value) || 0;
+  const tA = parseAmount(document.getElementById('dc-tax-a')?.value) || 0;
+  const dB = Math.max(1, parseInt(document.getElementById('dc-days-b')?.value || '92', 10) || 92);
+  const rB = parseAmount(document.getElementById('dc-rate-b')?.value) || 0;
+  const tB = parseAmount(document.getElementById('dc-tax-b')?.value) || 0;
+
+  const resA = computeCompoundPlan(principal, totalDays, dA, rA, tA);
+  const resB = computeCompoundPlan(principal, totalDays, dB, rB, tB);
+  const diff = resA.finalBalance - resB.finalBalance;
+  const winner = Math.abs(diff) < 1 ? 'Eşit' : (diff > 0 ? `Seçenek A (+${fmtMoney(diff, { forceShow: true })} daha kârlı)` : `Seçenek B (+${fmtMoney(Math.abs(diff), { forceShow: true })} daha kârlı)`);
+
+  box.innerHTML = `
+    <div class="grid-2">
+      <div style="background:var(--card-bg);border:1px solid ${diff >= 0 ? '#4338ca' : 'var(--card-bd)'};border-radius:12px;padding:9px;">
+        <div class="xs bold indigo">Seçenek A (${dA}g • %${rA})</div>
+        <div class="extrabold tabular" style="margin-top:4px;">${fmtMoney(resA.finalBalance, { forceShow: true })}</div>
+        <div class="xs green bold">+${fmtMoney(resA.profit, { forceShow: true })}</div>
+        <div class="xs muted">Efektif yıllık: %${resA.effAnnualPct.toFixed(1)}</div>
+      </div>
+      <div style="background:var(--card-bg);border:1px solid ${diff < 0 ? '#16a34a' : 'var(--card-bd)'};border-radius:12px;padding:9px;">
+        <div class="xs bold green">Seçenek B (${dB}g • %${rB})</div>
+        <div class="extrabold tabular" style="margin-top:4px;">${fmtMoney(resB.finalBalance, { forceShow: true })}</div>
+        <div class="xs green bold">+${fmtMoney(resB.profit, { forceShow: true })}</div>
+        <div class="xs muted">Efektif yıllık: %${resB.effAnnualPct.toFixed(1)}</div>
+      </div>
+    </div>
+    <div class="xs bold" style="text-align:center;padding-top:4px;">🏆 ${months} Ay Sonunda Kazanan: <span class="green">${winner}</span></div>`;
+}
+
+function openDepositCompareModal() {
+  showModal(`
+    <div class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">⚖️ Bileşik Faiz & Vade Kıyasla</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Ana Para (${state.settings.currency})</label><input id="dc-principal" type="text" inputmode="decimal" value="500.000" oninput="updateDepositComparePreview()" /></div>
+        <div><label class="field-lbl">Toplam Süre (Ay)</label><input id="dc-months" type="number" min="1" max="60" value="6" oninput="updateDepositComparePreview()" /></div>
+      </div>
+      <div class="calc-preview">
+        <div class="xs bold indigo">Seçenek A (Örn: Kısa Vade Bileşik)</div>
+        <div class="grid-3">
+          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-a" type="number" min="1" value="32" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Faiz (%)</label><input id="dc-rate-a" type="text" inputmode="decimal" value="45" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-a" type="text" inputmode="decimal" value="15" oninput="updateDepositComparePreview()" /></div>
+        </div>
+      </div>
+      <div class="calc-preview">
+        <div class="xs bold green">Seçenek B (Örn: Uzun Vade)</div>
+        <div class="grid-3">
+          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-b" type="number" min="1" value="92" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Faiz (%)</label><input id="dc-rate-b" type="text" inputmode="decimal" value="43" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-b" type="text" inputmode="decimal" value="15" oninput="updateDepositComparePreview()" /></div>
+        </div>
+      </div>
+      <div id="dc-preview" class="calc-preview"></div>
+    </div>`);
+  updateDepositComparePreview();
+}
+
+// ============================================================================
+// 14. AYLIK ÖZET PDF / YAZDIRILABİLİR FİNANS RAPORU
+// ============================================================================
+function buildPrintableReportHtml() {
+  const now = new Date();
+  const tot = monthlyTotals(ui.reportMonth || now);
+  const depSum = depositPortfolioSummary();
+  const goldSum = goldPortfolioSummary();
+  const fxSum = fxPortfolioSummary();
+  const otherSum = otherAssetsSummary();
+  const cf = compute30DayCashflow();
+  let cashPos = 0, cardDebt = 0;
+  for (const a of state.accounts) { const b = accountBalance(a.id); if (b >= 0) cashPos += b; else cardDebt += Math.abs(b); }
+  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
+  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
+  const gross = cashPos + depSum.totalPrincipal + goldSum.totalValue + fxSum.totalValue + otherSum.totalValue;
+  const netWorth = gross + openRec - (cardDebt + openPay);
+  const fm = v => fmtMoney(v, { forceShow: true });
+
+  return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kasa Defterim — Finansal Özet (${todayISO()})</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#111827;max-width:760px;margin:24px auto;padding:0 16px;font-size:13px;line-height:1.45;}
+    h1{margin:0 0 4px;font-size:22px;color:#0f6b5b;} h2{margin:20px 0 8px;font-size:15px;border-bottom:2px solid #e5eae8;padding-bottom:4px;color:#0f6b5b;}
+    .sub{color:#6b7280;margin-bottom:16px;} .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0;}
+    .box{border:1px solid #d1d5db;border-radius:10px;padding:10px;} .lbl{font-size:11px;color:#6b7280;} .val{font-size:16px;font-weight:800;margin-top:2px;}
+    table{width:100%;border-collapse:collapse;margin-top:6px;} th,td{border-bottom:1px solid #e5e7eb;padding:7px 6px;text-align:left;} th{background:#f3f4f6;font-size:12px;}
+    .r{text-align:right;font-variant-numeric:tabular-nums;} .g{color:#16a34a;} .red{color:#dc2626;}
+    .print-btn{background:#0f6b5b;color:#fff;border:none;padding:9px 16px;border-radius:10px;font-weight:700;cursor:pointer;margin-bottom:14px;}
+    @media print{.print-btn{display:none;} body{margin:0;}}
+  </style></head><body>
+  <button class="print-btn" onclick="window.print()">🖨️ PDF Olarak Kaydet / Yazdır</button>
+  <h1>Kasa Defterim — Kişisel Finans Raporu</h1>
+  <div class="sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
+
+  <div class="grid">
+    <div class="box"><div class="lbl">Brüt Varlıklar</div><div class="val">${fm(gross)}</div></div>
+    <div class="box"><div class="lbl">Toplam Borçlar</div><div class="val red">${fm(cardDebt + openPay)}</div></div>
+    <div class="box"><div class="lbl">Gerçek Net Servet</div><div class="val ${netWorth >= 0 ? 'g' : 'red'}">${fm(netWorth)}</div></div>
+  </div>
+
+  <h2>1. Servet Dağılımı</h2>
+  <table><tr><th>Kalem</th><th class="r">Tutar</th></tr>
+    <tr><td>Kasa & Banka Hesapları</td><td class="r">${fm(cashPos)}</td></tr>
+    <tr><td>Vadeli Mevduat (Ana Para)</td><td class="r">${fm(depSum.totalPrincipal)}</td></tr>
+    <tr><td>Altın & Bilezik Portföyü</td><td class="r">${fm(goldSum.totalValue)}</td></tr>
+    <tr><td>Döviz Portföyü</td><td class="r">${fm(fxSum.totalValue)}</td></tr>
+    <tr><td>Sabit Varlıklar & Borsa / Fon</td><td class="r">${fm(otherSum.totalValue)}</td></tr>
+    <tr><td>+ Açık Alacaklarım</td><td class="r g">${fm(openRec)}</td></tr>
+    <tr><td>− Kredi Kartı & Borçlarım</td><td class="r red">−${fm(cardDebt + openPay)}</td></tr>
+  </table>
+
+  <h2>2. ${fmtMonthYear(ui.reportMonth || now)} Gelir / Gider & 30 Günlük Nakit Akışı</h2>
+  <table><tr><th>Özet</th><th class="r">Tutar</th></tr>
+    <tr><td>Seçili Ay Gelir</td><td class="r g">${fm(tot.income)}</td></tr>
+    <tr><td>Seçili Ay Gider</td><td class="r red">${fm(tot.expense)}</td></tr>
+    <tr><td>Seçili Ay Net Tasarruf</td><td class="r">${fm(tot.net)}</td></tr>
+    <tr><td>Önümüzdeki 30 Gün Tahmini Kasa (Girecek ${fm(cf.inflow)} / Çıkacak ${fm(cf.outflow)})</td><td class="r"><strong>${fm(cf.projected)}</strong></td></tr>
+  </table>
+
+  ${state.deposits.filter(d => d.status !== 'closed').length ? `
+    <h2>3. Aktif Vadeli Mevduatlar</h2>
+    <table><tr><th>Banka</th><th>Vade</th><th class="r">Ana Para</th><th class="r">Net Faiz</th><th class="r">Toplam</th></tr>
+    ${state.deposits.filter(d => d.status !== 'closed').map(dep => { const m = depositMetrics(dep); return `<tr><td>${esc(dep.bankName)}</td><td>${fmtDateShort(m.maturityDate)} (%${m.annualRate})</td><td class="r">${fm(m.principal)}</td><td class="r g">+${fm(m.netInterest)}</td><td class="r"><strong>${fm(m.maturityTotal)}</strong></td></tr>`; }).join('')}
+    </table>` : ''}
+
+  ${state.rentals.length ? `
+    <h2>4. Kira Gelirleri</h2>
+    <table><tr><th>Mülk</th><th>Tür / Gün</th><th class="r">Aylık Kira</th><th>Bu Ay</th></tr>
+    ${state.rentals.map(r => `<tr><td>${esc(r.propertyName)}</td><td>${r.propertyType === 'commercial' ? 'İşyeri' : 'Konut'} • Ayın ${r.dueDay}'i</td><td class="r">${fm(r.amount)}</td><td>${isRentalPaidThisMonth(r) ? '✓ Tahsil Edildi' : 'Bekliyor'}</td></tr>`).join('')}
+    </table>` : ''}
+
+  ${state.debts.filter(d => !d.isSettled).length ? `
+    <h2>5. Açık Borç & Alacaklar</h2>
+    <table><tr><th>Kişi</th><th>Tür</th><th>Vade</th><th class="r">Kalan</th></tr>
+    ${state.debts.filter(d => !d.isSettled).map(d => `<tr><td>${esc(d.personName)}</td><td>${d.direction === 'payable' ? 'Borcum' : 'Alacağım'}</td><td>${d.dueDate ? fmtDateShort(d.dueDate) : '—'}</td><td class="r">${fm(debtRemaining(d))}</td></tr>`).join('')}
+    </table>` : ''}
+  </body></html>`;
+}
+
+function exportPrintableReport() {
+  const htmlDoc = buildPrintableReportHtml();
+  try {
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.open();
+      win.document.write(htmlDoc);
+      win.document.close();
+      setTimeout(() => { try { win.print(); } catch (e) {} }, 350);
+      toast('Yazdırılabilir rapor açıldı — PDF olarak kaydedebilirsiniz.');
+      return;
+    }
+  } catch (e) {}
+  downloadBlob('kasa_defterim_rapor_' + todayISO() + '.html', htmlDoc, 'text/html;charset=utf-8');
+  toast('Rapor indirildi — açıp iPhone Paylaş → Yazdır ile PDF kaydedebilirsiniz.');
 }
 
 // Boot app once both app.js and modules.js have loaded
