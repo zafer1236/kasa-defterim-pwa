@@ -255,8 +255,8 @@
       </div>
       <div class="top-actions">
         <button id="btn-gold-top" class="btn-gold" onclick="switchTab('gold')" title="Altın & Bilezik">🪙 Altın</button>
-        <button class="icon-btn" onclick="openRecurringModal()" title="Sabit Ödemeler">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+        <button class="icon-btn" onclick="checkAppUpdate()" title="Uygulamayı Güncelle">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
         </button>
         <button class="icon-btn" onclick="toggleHideAmounts()" title="Tutarları Gizle/Göster">
           <svg id="icon-eye" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -1047,12 +1047,12 @@
               <div class="row">${['₺','$','€','£'].map(s => `<button class="chip ${state.settings.currency === s ? 'active' : ''}" onclick="state.settings.currency='${s}';saveState();render()">${s}</button>`).join('')}</div>
             </div>
             <div style="border-top:1px solid var(--border,rgba(127,127,127,0.18));padding-top:12px;" class="row-between">
-              <div><div class="bold">Uygulama Sürümü (v2.0)</div><div class="xs muted">Verileriniz silinmeden yeni güncellemeleri al</div></div>
-              <button class="chip" onclick="checkAppUpdate()">Güncelle</button>
+              <div><div class="bold">Uygulamayı Güncelle (v2.1)</div><div class="xs muted">Verileriniz silinmeden en son sürümü yükle</div></div>
+              <button class="btn-primary" onclick="checkAppUpdate()">↻ Güncelle</button>
             </div>
           </div>
         </div>
-        <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim v2.0 • %100 Yerel & Çevrimdışı</div>`;
+        <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim v2.1 • %100 Yerel & Çevrimdışı</div>`;
     }
 
     function showModal(html) { document.getElementById('modal-panel').innerHTML = html; document.getElementById('modal-root').classList.add('open'); }
@@ -1433,14 +1433,14 @@
 
         <div class="grid-2">
           <button class="btn-primary full" style="background:#b47312;" onclick="openGoldItemModal()">+ Altın / Bilezik Ekle</button>
-          <button class="btn-primary full" onclick="openGoldPricesModal()">₺ Güncel Fiyatları Gir</button>
+          <button id="btn-fetch-gold" class="btn-primary full" onclick="fetchLiveGoldPrices()">↻ Fiyatları Güncelle</button>
         </div>
 
         ${!hasAnyPrice ? `
-          <button class="alert-box alert-amber row-between" onclick="openGoldPricesModal()">
+          <button class="alert-box alert-amber row-between" onclick="fetchLiveGoldPrices()">
             <div class="grow">
-              <div class="xs extrabold amber">Güncel altın fiyatlarını henüz girmediniz</div>
-              <div class="xs muted" style="margin-top:2px;">24 ayar gram fiyatını yazıp tek tuşla çeyrek, yarım, tam ve 22 ayar bilezik fiyatlarını otomatik hesaplayabilirsiniz.</div>
+              <div class="xs extrabold amber">Güncel altın fiyatlarını tek tıkla çekin</div>
+              <div class="xs muted" style="margin-top:2px;">"Fiyatları Güncelle"ye basarak internetten güncel ₺ altın fiyatlarını otomatik doldurabilir veya "Elle Düzenle" ile kuyumcu fiyatınızı yazabilirsiniz.</div>
             </div>
             <span class="bold">›</span>
           </button>` : ''}
@@ -1452,7 +1452,10 @@
               <h2 class="sec-title">Güncel Altın Fiyatları</h2>
               <div class="xs muted">Son güncelleme: ${updated}</div>
             </div>
-            <button class="btn-link" onclick="openGoldPricesModal()">Düzenle</button>
+            <div class="row" style="gap:8px;">
+              <button class="btn-link" onclick="fetchLiveGoldPrices()">↻ Güncelle</button>
+              <button class="btn-link" style="color:#b47312;" onclick="openGoldPricesModal()">Elle Düzenle</button>
+            </div>
           </div>
           <div class="grid-2">
             ${GOLD_TYPES.slice(0, 6).map(t => {
@@ -1731,20 +1734,75 @@
       toast('Altın portföyü CSV olarak indirildi.');
     }
 
-    async function checkAppUpdate() {
-      if (!('serviceWorker' in navigator)) return toast('Güncel sürüm kullanılıyor.');
-      try {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) {
-          await reg.update();
-          toast('Güncelleme kontrol edildi, yenileniyor...');
-          setTimeout(() => window.location.reload(), 600);
-        } else {
-          window.location.reload();
+    async function fetchLiveGoldPrices() {
+      const btn = document.getElementById('btn-fetch-gold');
+      if (btn) { btn.disabled = true; btn.textContent = 'Güncelleniyor...'; }
+      const xauUrls = [
+        'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xau.json',
+        'https://latest.currency-api.pages.dev/v1/currencies/xau.json'
+      ];
+      const xagUrls = [
+        'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xag.json',
+        'https://latest.currency-api.pages.dev/v1/currencies/xag.json'
+      ];
+
+      async function fetchFirst(urls) {
+        for (const u of urls) {
+          try {
+            const res = await fetch(u, { cache: 'no-store' });
+            if (res.ok) return await res.json();
+          } catch (e) {}
         }
-      } catch (e) {
-        toast('İnternet bağlantısı kontrol ediliyor...');
+        return null;
       }
+
+      try {
+        const curCode = state.settings.currency === '$' ? 'usd' : state.settings.currency === '€' ? 'eur' : state.settings.currency === '£' ? 'gbp' : 'try';
+        const [xauData, xagData] = await Promise.all([fetchFirst(xauUrls), fetchFirst(xagUrls)]);
+        const xauPerOz = Number(xauData && xauData.xau && xauData.xau[curCode]);
+        if (!xauPerOz || xauPerOz <= 0) throw new Error('no_data');
+
+        const gram24 = xauPerOz / 31.1034768;
+        const xagPerOz = Number(xagData && xagData.xag && xagData.xag[curCode]);
+        const gramSilver = (xagPerOz && xagPerOz > 0) ? (xagPerOz / 31.1034768) : 0;
+
+        state.goldPrices = state.goldPrices || clone(DEFAULT_GOLD_PRICES);
+        state.goldPrices.gram24 = Number(gram24.toFixed(2));
+        for (const t of GOLD_TYPES) {
+          if (t.id === 'gram24') continue;
+          if (t.id === 'gumus') {
+            if (gramSilver > 0) state.goldPrices.gumus = Number(gramSilver.toFixed(2));
+          } else if (t.ratioFrom24 > 0) {
+            state.goldPrices[t.id] = Number((gram24 * t.ratioFrom24).toFixed(2));
+          }
+        }
+        state.goldPrices.updatedAt = (xauData && xauData.date) || todayISO();
+        saveState();
+        render();
+        toast('Güncel altın fiyatları güncellendi! (24A: ' + fmtMoney(state.goldPrices.gram24, { forceShow: true }) + ')');
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = '↻ Fiyatları Güncelle'; }
+        toast('İnternet bağlantısı yok — fiyatları elle girebilirsiniz.');
+      }
+    }
+
+    async function checkAppUpdate() {
+      toast('En son sürüm indiriliyor... (verileriniz korunur)');
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.update().catch(() => {})));
+        }
+      } catch (e) {}
+      setTimeout(() => {
+        const u = new URL(window.location.href);
+        u.searchParams.set('v', String(Date.now()));
+        window.location.replace(u.toString());
+      }, 450);
     }
 
     let pinMode = 'unlock', pinEntered = '', pinFirst = null;

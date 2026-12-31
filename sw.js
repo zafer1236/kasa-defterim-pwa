@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasa-defterim-pwa-v2';
+const CACHE_NAME = 'kasa-defterim-pwa-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  // Only cache same-origin app shell assets; let live gold price API requests go straight to network
+  if (reqUrl.origin !== self.location.origin) return;
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const networkFetch = fetch(event.request)
