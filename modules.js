@@ -85,10 +85,12 @@ function daysBetweenISO(startIso, endIso) {
   return Math.max(1, Math.round((d2 - d1) / 86400000));
 }
 
+// TL Vadeli Mevduat Resmi Stopaj Oranları (9 Temmuz 2025 RG 32951 — 10041 sayılı CB Kararı)
+// 6 aya kadar (6 ay dahil): %17,5 | 1 yıla kadar (1 yıl dahil): %15 | 1 yıldan uzun: %10
 function suggestStopajRate(termDays) {
   const d = Number(termDays) || 32;
-  if (d <= 180) return 15;
-  if (d <= 365) return 12;
+  if (d <= 183) return 17.5;
+  if (d <= 365) return 15;
   return 10;
 }
 
@@ -197,7 +199,7 @@ function renderDepositsSection() {
                 <div class="tx-badge" style="background:rgba(67,56,202,0.14);color:#4338ca;font-size:18px;">🏦</div>
                 <div class="grow">
                   <div class="bold truncate">${esc(dep.bankName)}${dep.title ? ' • ' + esc(dep.title) : ''}</div>
-                  <div class="xs muted">%${m.annualRate.toLocaleString('tr-TR')} • ${m.termDays} gün • Stopaj %${m.taxRate}</div>
+                  <div class="xs muted">%${m.annualRate.toLocaleString('tr-TR')} • ${m.termDays} gün • Stopaj %${m.taxRate.toLocaleString('tr-TR')}</div>
                 </div>
               </button>
               <div style="text-align:right;flex-shrink:0;">
@@ -274,7 +276,7 @@ function updateDepositPreview() {
   const total = principal + net;
   box.innerHTML = `
     <div class="row-between xs"><span class="muted">Brüt Faiz (${termDays} gün):</span><span class="bold tabular">${fmtMoney(gross, { forceShow: true })}</span></div>
-    <div class="row-between xs"><span class="muted">Stopaj Kesintisi (%${safeTax}):</span><span class="bold red tabular">−${fmtMoney(tax, { forceShow: true })}</span></div>
+    <div class="row-between xs"><span class="muted">Stopaj Kesintisi (%${safeTax.toLocaleString('tr-TR')}):</span><span class="bold red tabular">−${fmtMoney(tax, { forceShow: true })}</span></div>
     <div class="row-between xs"><span class="bold green">Net Faiz Getirisi:</span><span class="extrabold green tabular">${fmtMoney(net, { forceShow: true, showPlus: true })}</span></div>
     <div class="row-between" style="border-top:1px solid var(--card-bd);padding-top:6px;margin-top:2px;"><span class="bold">Vade Sonu Toplam:</span><span class="extrabold indigo tabular" style="font-size:15px;">${fmtMoney(total, { forceShow: true })}</span></div>`;
 }
@@ -288,11 +290,11 @@ function syncDepositDates(source) {
   if (source === 'end' && endEl.value && startEl.value) {
     const d = daysBetweenISO(startEl.value, endEl.value);
     daysEl.value = String(d);
-    if (taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d));
+    if (taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d)).replace('.', ',');
   } else {
     const d = Math.max(1, parseInt(daysEl.value || '32', 10) || 32);
     endEl.value = addDaysISO(startEl.value || todayISO(), d);
-    if (source === 'days' && taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d));
+    if (source === 'days' && taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d)).replace('.', ',');
   }
   updateDepositPreview();
 }
@@ -349,6 +351,7 @@ function openDepositModal(editId) {
           <input id="dep-tax" type="text" inputmode="decimal" value="${String(tax).replace('.', ',')}" oninput="this.dataset.touched='1';updateDepositPreview()" />
         </div>
       </div>
+      <div class="xs muted" style="margin-top:-6px;">Resmi TL Stopaj (10041 CB Kararı): ≤6 ay %17,5 • ≤1 yıl %15 • &gt;1 yıl %10 (DTH %25 • Altın %15)</div>
 
       <div class="grid-2">
         <div>
@@ -1189,7 +1192,7 @@ const GIB_TAX_TABLES = {
     declarationYear: 2027,
     exemption: 58000,
     commercialThreshold: 400000,
-    stampTax: 1189.50,
+    stampTax: 1520.50, // 2027 Damga Vergisi (72 No.lu Tebliğ, 31.12.2026 RG 33477) — Mart 2027 beyanı
     brackets: [
       { limit: 190000, rate: 0.15 },
       { limit: 400000, rate: 0.20 },
@@ -1203,7 +1206,7 @@ const GIB_TAX_TABLES = {
     declarationYear: 2026,
     exemption: 47000,
     commercialThreshold: 330000,
-    stampTax: 1189.50,
+    stampTax: 1189.50, // 2026 Damga Vergisi (71 No.lu Tebliğ) — Mart 2026 beyanı
     brackets: [
       { limit: 158000, rate: 0.15 },
       { limit: 330000, rate: 0.20 },
@@ -1213,14 +1216,14 @@ const GIB_TAX_TABLES = {
     ]
   },
   2027: {
-    label: '2027 Gelirleri (Mart 2028 Beyanı • Tahmini / Düzenlenebilir)',
+    label: '2027 Gelirleri (Mart 2028 Beyanı • 337 No.lu Tebliğ)',
     declarationYear: 2028,
     exemption: 74000,
-    commercialThreshold: 510000,
-    stampTax: 1520.00,
+    commercialThreshold: 500000,
+    stampTax: 1520.50, // 2027 baz (2028 damga vergisi Aralık 2027'de açıklanınca düzenlenebilir)
     brackets: [
       { limit: 240000, rate: 0.15 },
-      { limit: 510000, rate: 0.20 },
+      { limit: 500000, rate: 0.20 },
       { limit: 1270000, rate: 0.27 },
       { limit: 6700000, rate: 0.35 },
       { limit: Infinity, rate: 0.40 }
@@ -1445,7 +1448,7 @@ function openGibRentalTaxModal() {
         <select id="gib-year" onchange="syncGibYearDefaults()">
           <option value="2026" selected>2026 Gelirleri → Mart 2027 Beyanı (Resmi 332 Tebliğ)</option>
           <option value="2025">2025 Gelirleri → Mart 2026 Beyanı (Resmi 329 Tebliğ)</option>
-          <option value="2027">2027 Gelirleri → Mart 2028 Beyanı (Tahmini)</option>
+          <option value="2027">2027 Gelirleri → Mart 2028 Beyanı (Resmi 337 Tebliğ)</option>
         </select>
       </div>
 
@@ -1495,7 +1498,7 @@ function openGibRentalTaxModal() {
         <button type="button" class="btn-primary full" style="background:#4338ca;" onclick="exportGibTaxAlarms()">🔔 Mart & Temmuz Alarmı</button>
         <a href="https://hazirbeyan.gib.gov.tr" target="_blank" rel="noopener" class="btn-primary full" style="text-decoration:none;">🌐 GİB Hazır Beyan</a>
       </div>
-      <div class="xs muted" style="text-align:center;">Bilgilendirme amaçlıdır; kesin tahakkuk GİB Hazır Beyan sisteminde oluşur.</div>
+      <div class="xs muted" style="text-align:center;">329/332/337 No.lu GVK Tebliğleri ve 72 No.lu Damga Vergisi Tebliğine (31.12.2026 RG) göredir; kesin tahakkuk GİB Hazır Beyan sisteminde oluşur.</div>
     </div>`);
   updateGibTaxPreview();
 }
@@ -1957,13 +1960,13 @@ function updateDepositComparePreview() {
   box.innerHTML = `
     <div class="grid-2">
       <div style="background:var(--card-bg);border:1px solid ${diff >= 0 ? '#4338ca' : 'var(--card-bd)'};border-radius:12px;padding:9px;">
-        <div class="xs bold indigo">Seçenek A (${dA}g • %${rA})</div>
+        <div class="xs bold indigo">Seçenek A (${dA}g • %${rA.toLocaleString('tr-TR')} • Stp %${tA.toLocaleString('tr-TR')})</div>
         <div class="extrabold tabular" style="margin-top:4px;">${fmtMoney(resA.finalBalance, { forceShow: true })}</div>
         <div class="xs green bold">+${fmtMoney(resA.profit, { forceShow: true })}</div>
         <div class="xs muted">Efektif yıllık: %${resA.effAnnualPct.toFixed(1)}</div>
       </div>
       <div style="background:var(--card-bg);border:1px solid ${diff < 0 ? '#16a34a' : 'var(--card-bd)'};border-radius:12px;padding:9px;">
-        <div class="xs bold green">Seçenek B (${dB}g • %${rB})</div>
+        <div class="xs bold green">Seçenek B (${dB}g • %${rB.toLocaleString('tr-TR')} • Stp %${tB.toLocaleString('tr-TR')})</div>
         <div class="extrabold tabular" style="margin-top:4px;">${fmtMoney(resB.finalBalance, { forceShow: true })}</div>
         <div class="xs green bold">+${fmtMoney(resB.profit, { forceShow: true })}</div>
         <div class="xs muted">Efektif yıllık: %${resB.effAnnualPct.toFixed(1)}</div>
@@ -1972,7 +1975,19 @@ function updateDepositComparePreview() {
     <div class="xs bold" style="text-align:center;padding-top:4px;">🏆 ${months} Ay Sonunda Kazanan: <span class="green">${winner}</span></div>`;
 }
 
+function syncCompareStopaj(slot) {
+  const daysEl = document.getElementById('dc-days-' + slot);
+  const taxEl = document.getElementById('dc-tax-' + slot);
+  if (daysEl && taxEl && !taxEl.dataset.touched) {
+    const d = Math.max(1, parseInt(daysEl.value || '32', 10) || 32);
+    taxEl.value = String(suggestStopajRate(d)).replace('.', ',');
+  }
+  updateDepositComparePreview();
+}
+
 function openDepositCompareModal() {
+  const defTaxA = String(suggestStopajRate(32)).replace('.', ',');
+  const defTaxB = String(suggestStopajRate(92)).replace('.', ',');
   showModal(`
     <div class="col" style="gap:11px;">
       <div class="row-between">
@@ -1986,19 +2001,20 @@ function openDepositCompareModal() {
       <div class="calc-preview">
         <div class="xs bold indigo">Seçenek A (Örn: Kısa Vade Bileşik)</div>
         <div class="grid-3">
-          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-a" type="number" min="1" value="32" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-a" type="number" min="1" value="32" oninput="syncCompareStopaj('a')" /></div>
           <div><label class="field-lbl">Faiz (%)</label><input id="dc-rate-a" type="text" inputmode="decimal" value="45" oninput="updateDepositComparePreview()" /></div>
-          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-a" type="text" inputmode="decimal" value="15" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-a" type="text" inputmode="decimal" value="${defTaxA}" oninput="this.dataset.touched='1';updateDepositComparePreview()" /></div>
         </div>
       </div>
       <div class="calc-preview">
         <div class="xs bold green">Seçenek B (Örn: Uzun Vade)</div>
         <div class="grid-3">
-          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-b" type="number" min="1" value="92" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Vade (Gün)</label><input id="dc-days-b" type="number" min="1" value="92" oninput="syncCompareStopaj('b')" /></div>
           <div><label class="field-lbl">Faiz (%)</label><input id="dc-rate-b" type="text" inputmode="decimal" value="43" oninput="updateDepositComparePreview()" /></div>
-          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-b" type="text" inputmode="decimal" value="15" oninput="updateDepositComparePreview()" /></div>
+          <div><label class="field-lbl">Stopaj (%)</label><input id="dc-tax-b" type="text" inputmode="decimal" value="${defTaxB}" oninput="this.dataset.touched='1';updateDepositComparePreview()" /></div>
         </div>
       </div>
+      <div class="xs muted" style="margin-top:-4px;">Resmi TL Stopaj otomatik gelir: ≤6 ay %17,5 • ≤1 yıl %15 • &gt;1 yıl %10</div>
       <div id="dc-preview" class="calc-preview"></div>
     </div>`);
   updateDepositComparePreview();

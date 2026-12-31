@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.1';
+const APP_VERSION = 'v5.2';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -36,9 +36,9 @@ const DEFAULT_ACCOUNTS = [
 const GOLD_TYPES = [
   { id: 'gram24', label: 'Gram Altın (24 Ayar)', shortLabel: '24A Gram', unit: 'gr', gramsPerUnit: 1.0, purity: 0.995, ratioFrom24: 1.0 },
   { id: 'bilezik22', label: '22 Ayar Bilezik / Takı', shortLabel: '22A Bilezik', unit: 'gr', gramsPerUnit: 1.0, purity: 0.916, ratioFrom24: 0.916 },
-  { id: 'ceyrek', label: 'Çeyrek Altın', shortLabel: 'Çeyrek', unit: 'adet', gramsPerUnit: 1.75, purity: 0.916, ratioFrom24: 1.63 },
-  { id: 'yarim', label: 'Yarım Altın', shortLabel: 'Yarım', unit: 'adet', gramsPerUnit: 3.50, purity: 0.916, ratioFrom24: 3.26 },
-  { id: 'tam', label: 'Tam Altın (Ziynet)', shortLabel: 'Tam', unit: 'adet', gramsPerUnit: 7.00, purity: 0.916, ratioFrom24: 6.52 },
+  { id: 'ceyrek', label: 'Çeyrek Altın', shortLabel: 'Çeyrek', unit: 'adet', gramsPerUnit: 1.754, purity: 0.916, ratioFrom24: 1.63 },
+  { id: 'yarim', label: 'Yarım Altın', shortLabel: 'Yarım', unit: 'adet', gramsPerUnit: 3.508, purity: 0.916, ratioFrom24: 3.26 },
+  { id: 'tam', label: 'Tam Altın (Ziynet)', shortLabel: 'Tam', unit: 'adet', gramsPerUnit: 7.016, purity: 0.916, ratioFrom24: 6.52 },
   { id: 'ata', label: 'Ata / Cumhuriyet Altını', shortLabel: 'Ata', unit: 'adet', gramsPerUnit: 7.216, purity: 0.916, ratioFrom24: 6.72 },
   { id: 'ayar18', label: '18 Ayar Takı / Altın', shortLabel: '18A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.750, ratioFrom24: 0.750 },
   { id: 'ayar14', label: '14 Ayar Takı / Altın', shortLabel: '14A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.585, ratioFrom24: 0.585 },
@@ -1950,7 +1950,7 @@ function renderSettings() {
         <button class="list-btn" onclick="ui.assetsSubTab='other';switchTab('assets')"><div><div class="bold">🏘️ Sabit Varlıklar & Borsa / Fon</div><div class="xs muted">${state.otherAssets.length ? state.otherAssets.length + ' kayıtlı varlık / hisse / fon' : 'Ev, arsa, araç, BIST/TEFAS ekle'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & 12 aylık ödeme takvimi'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='goals';switchTab('plan')"><div><div class="bold">🏺 Birikim Hedefleri (Kumbara)</div><div class="xs muted">${goalsCount ? goalsCount + ' aktif birikim hedefi' : 'Ev, araba, tatil veya acil fon hedefi ekle'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 resmi GİB dilimleri, Götürü vs Gerçek Gider, Mart & Temmuz taksit</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 & 2027 resmi GİB dilimleri (332/337 Tebliğ), Götürü vs Gerçek Gider</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openTaxCalendarModal()"><div><div class="bold">📆 Yıllık Vergi Takvimi (MTV / Emlak / Kira)</div><div class="xs muted">Ocak, Mart, Mayıs, Temmuz, Kasım tek tıkla iPhone alarmı</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="ui.planSubTab='alerts';switchTab('plan')"><div><div class="bold">🎯 Altın & Döviz Fiyat Alarmları</div><div class="xs muted">${activeAlertCount ? activeAlertCount + ' aktif hedef fiyat alarmı' : 'Hedef kur / gram fiyatı belirle'}</div></div><span class="bold">›</span></button>
