@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v3.0';
+const APP_VERSION = 'v4.0';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -65,6 +65,9 @@ function normalizeState(p) {
   const defaultCatIds = new Set(DEFAULT_CATEGORIES.map(c => c.id));
   const rawAccounts = (Array.isArray(p.accounts) && p.accounts.length) ? p.accounts : clone(DEFAULT_ACCOUNTS);
   const rawCats = (Array.isArray(p.categories) && p.categories.length) ? p.categories : clone(DEFAULT_CATEGORIES);
+  const defRemind = (p.settings && Array.isArray(p.settings.defaultRemindDays) && p.settings.defaultRemindDays.length)
+    ? p.settings.defaultRemindDays.map(Number)
+    : [3, 0];
   return {
     accounts: rawAccounts.map(a => Object.assign({ creditLimit: 0, statementDay: 0, dueDay: 0 }, a, {
       initialBalance: Number(a.initialBalance) || 0,
@@ -76,13 +79,22 @@ function normalizeState(p) {
       isDefault: c.isDefault != null ? !!c.isDefault : defaultCatIds.has(c.id)
     })),
     transactions: Array.isArray(p.transactions) ? p.transactions : [],
-    debts: Array.isArray(p.debts) ? p.debts : [],
-    recurring: Array.isArray(p.recurring) ? p.recurring : [],
+    debts: (Array.isArray(p.debts) ? p.debts : []).map(d => Object.assign({ remindDays: defRemind.slice() }, d)),
+    recurring: (Array.isArray(p.recurring) ? p.recurring : []).map(r => Object.assign({
+      kind: 'bill', totalInstallments: 0, paidInstallments: 0, remindDays: defRemind.slice()
+    }, r)),
     budgets: Array.isArray(p.budgets) ? p.budgets : [],
     goldItems: Array.isArray(p.goldItems) ? p.goldItems : [],
     goldPrices: Object.assign(clone(DEFAULT_GOLD_PRICES), p.goldPrices || {}),
     fxItems: Array.isArray(p.fxItems) ? p.fxItems : [],
     fxRates: Object.assign(clone(DEFAULT_FX_RATES), p.fxRates || {}),
+    deposits: (Array.isArray(p.deposits) ? p.deposits : []).map(dep => Object.assign({
+      status: 'active', remindDays: defRemind.slice(), note: ''
+    }, dep)),
+    rentals: (Array.isArray(p.rentals) ? p.rentals : []).map(r => Object.assign({
+      paidMonths: [], remindDays: defRemind.slice(), active: true, note: ''
+    }, r)),
+    priceAlerts: Array.isArray(p.priceAlerts) ? p.priceAlerts : [],
     templates: Array.isArray(p.templates) ? p.templates : [],
     settings: {
       currency: (p.settings && p.settings.currency) || '₺',
@@ -90,7 +102,8 @@ function normalizeState(p) {
       pinHash: (p.settings && p.settings.pinHash) || null,
       theme: (p.settings && p.settings.theme) || 'system',
       notificationsEnabled: !!(p.settings && p.settings.notificationsEnabled),
-      lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null
+      lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null,
+      defaultRemindDays: defRemind
     }
   };
 }
@@ -110,7 +123,8 @@ function loadState() {
 let state = loadState();
 let ui = {
   tab: 'home',
-  assetsSubTab: 'gold', // 'gold' | 'fx'
+  assetsSubTab: 'gold', // 'gold' | 'fx' | 'deposits'
+  planSubTab: 'rentals', // 'rentals' | 'payments' | 'alerts'
   txMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   txTypeFilter: 'all',
   txAccountFilter: 'all',
@@ -344,30 +358,100 @@ function fxPortfolioSummary() {
 function collectUrgentAlerts() {
   const alerts = [];
   const today = todayISO();
-  for (const d of state.debts) {
-    if (d.isSettled || !d.dueDate) continue;
-    const diff = daysUntil(d.dueDate);
-    if (diff !== null && diff <= 7) {
-      alerts.push({
-        type: 'debt',
-        title: (d.direction === 'payable' ? 'Borç Vadesi: ' : 'Alacak Vadesi: ') + d.personName,
-        amount: debtRemaining(d),
-        dueDate: d.dueDate,
-        days: diff
-      });
+  const maxWin = (daysArr, fallback) => {
+    const list = typeof normalizeRemindDays === 'function' ? normalizeRemindDays(daysArr, fallback) : [3, 0];
+    return Math.max(...list, 0);
+  };
+
+  // 1. Vadeli Mevduatlar
+  if (typeof depositMetrics === 'function') {
+    for (const dep of state.deposits) {
+      if (dep.status === 'closed') continue;
+      const m = depositMetrics(dep);
+      const win = maxWin(dep.remindDays, [3, 0]);
+      if (m.daysLeft !== null && m.daysLeft <= win) {
+        alerts.push({
+          type: 'deposit', id: dep.id,
+          title: `🏦 Vade Sonu: ${dep.bankName}`,
+          sub: `Ana: ${fmtMoney(m.principal)} + Net Faiz: ${fmtMoney(m.netInterest, { showPlus: true })}`,
+          amount: m.maturityTotal, dueDate: m.maturityDate, days: m.daysLeft
+        });
+      }
     }
   }
+
+  // 2. Kira Gelirleri
+  if (typeof rentalCurrentDueISO === 'function') {
+    for (const r of state.rentals) {
+      if (r.active === false || isRentalPaidThisMonth(r)) continue;
+      const due = rentalCurrentDueISO(r);
+      const diff = daysUntil(due);
+      const win = maxWin(r.remindDays, [3, 0]);
+      if (diff !== null && diff <= win) {
+        alerts.push({
+          type: 'rental', id: r.id,
+          title: `🏠 Kira Geliri: ${r.propertyName}`,
+          sub: r.tenantName ? ('Kiracı: ' + r.tenantName) : ('Her ayın ' + r.dueDay + '\'i'),
+          amount: r.amount, dueDate: due, days: diff
+        });
+      }
+    }
+  }
+
+  // 3. Planlı Ödemeler, Faturalar & Kredi Taksitleri
   for (const r of state.recurring) {
     if (!r.active) continue;
     const diff = daysUntil(r.nextDueDate);
-    if (r.nextDueDate <= today || (diff !== null && diff <= 3)) {
-      alerts.push({ type: 'recurring', title: 'Sabit Ödeme: ' + r.title, amount: r.amount, dueDate: r.nextDueDate, days: diff || 0 });
+    const win = maxWin(r.remindDays, [3, 0]);
+    if (r.nextDueDate <= today || (diff !== null && diff <= win)) {
+      const k = (typeof RECURRING_KINDS !== 'undefined' && RECURRING_KINDS[r.kind || 'bill']) || { icon: '📅', label: 'Ödeme' };
+      alerts.push({
+        type: 'recurring', id: r.id,
+        title: `${k.icon} ${r.title}`,
+        sub: k.label,
+        amount: r.amount, dueDate: r.nextDueDate, days: diff || 0
+      });
     }
   }
-  for (const c of upcomingCreditCards()) {
-    alerts.push({ type: 'card', title: 'Kart Son Ödeme: ' + c.account.name, amount: Math.abs(Math.min(0, c.balance)), dueDate: c.dueDate, days: c.days });
+
+  // 4. Borç & Alacaklar
+  for (const d of state.debts) {
+    if (d.isSettled || !d.dueDate) continue;
+    const diff = daysUntil(d.dueDate);
+    const win = Math.max(3, maxWin(d.remindDays, [3, 0]));
+    if (diff !== null && diff <= win) {
+      alerts.push({
+        type: 'debt', id: d.id,
+        title: (d.direction === 'payable' ? 'Borç Vadesi: ' : 'Alacak Vadesi: ') + d.personName,
+        sub: d.note || '',
+        amount: debtRemaining(d), dueDate: d.dueDate, days: diff
+      });
+    }
   }
-  return alerts;
+
+  // 5. Kredi Kartları
+  for (const c of upcomingCreditCards()) {
+    alerts.push({
+      type: 'card', id: c.account.id,
+      title: '💳 Kart Son Ödeme: ' + c.account.name,
+      sub: 'Son ödeme tarihi',
+      amount: Math.abs(Math.min(0, c.balance)), dueDate: c.dueDate, days: c.days
+    });
+  }
+
+  // 6. Hedefi Tutan Altın / Döviz Fiyat Alarmları
+  if (typeof evaluatePriceAlerts === 'function') {
+    for (const h of evaluatePriceAlerts()) {
+      alerts.push({
+        type: 'price', id: h.alert.id,
+        title: `🎯 ${getAlertAssetLabel(h.alert)} Hedef Tuttu!`,
+        sub: `Güncel: ${fmtMoney(h.current, { forceShow: true })} (${h.alert.condition === 'lte' ? '≤' : '≥'} ${fmtMoney(h.alert.targetPrice, { forceShow: true })})`,
+        amount: h.current, dueDate: today, days: 0
+      });
+    }
+  }
+
+  return alerts.sort((a, b) => (a.days ?? 99) - (b.days ?? 99));
 }
 
 function updateAppBadgeAndNotify() {
@@ -440,27 +524,37 @@ function buildIcsCalendar(events) {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH'
   ];
+  const fallbackDays = (state.settings && Array.isArray(state.settings.defaultRemindDays) && state.settings.defaultRemindDays.length)
+    ? state.settings.defaultRemindDays : [3, 0];
+
   for (const ev of events) {
     const dStr = formatIcsDate(ev.date);
+    const title = ev.title || ev.summary || 'Kasa Defterim Hatırlatma';
+    const rDays = (Array.isArray(ev.remindDays) && ev.remindDays.length) ? ev.remindDays : fallbackDays;
+    const alarms = [];
+    for (const dayOff of rDays) {
+      const n = Number(dayOff);
+      if (isNaN(n) || n < 0) continue;
+      const trig = n === 0 ? 'PT0S' : ('-P' + n + 'D');
+      const prefix = n === 0 ? 'Bugün: ' : (n + ' gün kaldı: ');
+      alarms.push(
+        'BEGIN:VALARM',
+        'TRIGGER:' + trig,
+        'ACTION:DISPLAY',
+        'DESCRIPTION:' + icsEscape(prefix + title),
+        'END:VALARM'
+      );
+    }
     lines.push(
       'BEGIN:VEVENT',
-      'UID:' + uid('kdcal') + '@kasadefterim.local',
+      'UID:' + (ev.uid || uid('kdcal')) + '@kasadefterim.local',
       'DTSTAMP:' + nowStamp,
       'DTSTART:' + dStr + 'T090000',
       'DTEND:' + dStr + 'T093000',
-      'SUMMARY:' + icsEscape(ev.title),
+      'SUMMARY:' + icsEscape(title),
       'DESCRIPTION:' + icsEscape(ev.description || 'Kasa Defterim Hatırlatması'),
       ...(ev.rrule ? ['RRULE:' + ev.rrule] : []),
-      'BEGIN:VALARM',
-      'TRIGGER:-P1D',
-      'ACTION:DISPLAY',
-      'DESCRIPTION:' + icsEscape('Yarın: ' + ev.title),
-      'END:VALARM',
-      'BEGIN:VALARM',
-      'TRIGGER:PT0M',
-      'ACTION:DISPLAY',
-      'DESCRIPTION:' + icsEscape('Bugün: ' + ev.title),
-      'END:VALARM',
+      ...alarms,
       'END:VEVENT'
     );
   }
@@ -471,7 +565,7 @@ function buildIcsCalendar(events) {
 function downloadIcs(filename, events) {
   if (!events.length) return toast('Takvime eklenecek vadeli kayıt bulunamadı.');
   downloadBlob(filename, buildIcsCalendar(events), 'text/calendar;charset=utf-8');
-  toast('iPhone Takvim hatırlatıcısı hazırlandı! Açıp "Ekle" deyin.');
+  toast('iPhone alarm dosyası hazırlandı! Açıp "Ekle" deyin — kapalıyken bile çalar.');
 }
 
 function exportDebtCalendar(debtId) {
@@ -481,42 +575,54 @@ function exportDebtCalendar(debtId) {
   downloadIcs('kasa_vade_' + d.dueDate + '.ics', [{
     date: d.dueDate,
     title: `${lbl}: ${d.personName} (${fmtMoney(debtRemaining(d), { forceShow: true })})`,
-    description: d.note || 'Kasa Defterim borç/alacak vade hatırlatması'
+    description: d.note || 'Kasa Defterim borç/alacak vade hatırlatması',
+    remindDays: typeof normalizeRemindDays === 'function' ? normalizeRemindDays(d.remindDays) : [3, 0]
   }]);
 }
 
 function exportRecurringCalendar(recId) {
   const r = state.recurring.find(x => x.id === recId);
   if (!r) return;
+  if (typeof buildIcsEventsForRecurring === 'function') {
+    return downloadIcs('kasa_odeme_' + r.nextDueDate + '.ics', [buildIcsEventsForRecurring(r)]);
+  }
   const rrule = r.frequency === 'weekly' ? 'FREQ=WEEKLY' : r.frequency === 'yearly' ? 'FREQ=YEARLY' : 'FREQ=MONTHLY';
   downloadIcs('kasa_sabit_' + r.nextDueDate + '.ics', [{
     date: r.nextDueDate,
     title: `Sabit ${r.type === 'income' ? 'Gelir' : 'Ödeme'}: ${r.title} (${fmtMoney(r.amount, { forceShow: true })})`,
     description: r.note || 'Kasa Defterim tekrarlayan kayıt hatırlatması',
-    rrule
+    rrule,
+    remindDays: r.remindDays
   }]);
 }
 
 function exportAllRemindersToCalendar() {
   const events = [];
+  if (typeof buildIcsEventsForDeposit === 'function') {
+    for (const dep of state.deposits) {
+      if (dep.status !== 'closed') events.push(buildIcsEventsForDeposit(dep));
+    }
+  }
+  if (typeof buildIcsEventsForRental === 'function') {
+    for (const r of state.rentals) {
+      if (r.active !== false) events.push(buildIcsEventsForRental(r));
+    }
+  }
+  for (const r of state.recurring) {
+    if (r.active) {
+      events.push(typeof buildIcsEventsForRecurring === 'function'
+        ? buildIcsEventsForRecurring(r)
+        : { date: r.nextDueDate, title: `Sabit: ${r.title}`, rrule: 'FREQ=MONTHLY', remindDays: r.remindDays });
+    }
+  }
   for (const d of state.debts) {
     if (!d.isSettled && d.dueDate) {
       const lbl = d.direction === 'payable' ? 'Borç Ödemesi' : 'Alacak Tahsilatı';
       events.push({
         date: d.dueDate,
         title: `${lbl}: ${d.personName} (${fmtMoney(debtRemaining(d), { forceShow: true })})`,
-        description: d.note || 'Kasa Defterim borç/alacak vadesi'
-      });
-    }
-  }
-  for (const r of state.recurring) {
-    if (r.active) {
-      const rrule = r.frequency === 'weekly' ? 'FREQ=WEEKLY' : r.frequency === 'yearly' ? 'FREQ=YEARLY' : 'FREQ=MONTHLY';
-      events.push({
-        date: r.nextDueDate,
-        title: `Sabit ${r.type === 'income' ? 'Gelir' : 'Ödeme'}: ${r.title} (${fmtMoney(r.amount, { forceShow: true })})`,
-        description: 'Kasa Defterim sabit kayıt',
-        rrule
+        description: d.note || 'Kasa Defterim borç/alacak vadesi',
+        remindDays: d.remindDays
       });
     }
   }
@@ -526,14 +632,15 @@ function exportAllRemindersToCalendar() {
       if (due) {
         events.push({
           date: due,
-          title: `Kredi Kartı Son Ödeme: ${a.name}`,
+          title: `💳 Kredi Kartı Son Ödeme: ${a.name}`,
           description: 'Kasa Defterim kredi kartı son ödeme günü',
-          rrule: 'FREQ=MONTHLY'
+          rrule: 'FREQ=MONTHLY',
+          remindDays: state.settings.defaultRemindDays || [3, 0]
         });
       }
     }
   }
-  downloadIcs('kasa_defterim_hatirlaticilar.ics', events);
+  downloadIcs('kasa_defterim_tum_alarmlar.ics', events);
 }
 
 // ---- Toast & Navigation ----
@@ -542,14 +649,18 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2800);
 }
 function switchTab(tab) { ui.tab = tab; render(); window.scrollTo(0, 0); }
 function toggleHideAmounts() { state.settings.hideAmounts = !state.settings.hideAmounts; saveState(); render(); }
 
 function render() {
   applyTheme();
-  const titles = { home: 'Kasa Defterim', tx: 'Kasa Defteri', debts: 'Borç & Alacak', reports: 'Raporlar & Bütçe', settings: 'Hesaplar & Ayarlar', assets: 'Altın & Döviz' };
+  const titles = {
+    home: 'Kasa Defterim', tx: 'Kasa Defteri', debts: 'Borç & Alacak',
+    reports: 'Raporlar & Bütçe', settings: 'Hesaplar & Ayarlar',
+    assets: 'Varlıklar & Mevduat', plan: 'Kira, Ödeme & Alarmlar'
+  };
   document.getElementById('header-title').textContent = titles[ui.tab] || 'Kasa Defterim';
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const assetsBtn = document.getElementById('btn-assets-top');
@@ -567,6 +678,7 @@ function render() {
   else if (ui.tab === 'reports') main.innerHTML = renderReports();
   else if (ui.tab === 'settings') main.innerHTML = renderSettings();
   else if (ui.tab === 'assets') main.innerHTML = renderAssets();
+  else if (ui.tab === 'plan' && typeof renderPlanScreen === 'function') main.innerHTML = renderPlanScreen();
 
   updateAppBadgeAndNotify();
 }
@@ -600,14 +712,15 @@ function renderHome() {
   const net = totalNetBalance();
   const goldSum = goldPortfolioSummary();
   const fxSum = fxPortfolioSummary();
-  const totalWealth = net + goldSum.totalValue + fxSum.totalValue;
-  const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0;
+  const depSum = typeof depositPortfolioSummary === 'function' ? depositPortfolioSummary() : { count: 0, totalPrincipal: 0, totalNetInterest: 0, totalMaturity: 0 };
+  const rentSum = typeof rentalSummary === 'function' ? rentalSummary() : { count: 0, monthlyTotal: 0, collected: 0, remaining: 0, pendingCount: 0 };
+  const totalWealth = net + goldSum.totalValue + fxSum.totalValue + depSum.totalPrincipal;
+  const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0 || depSum.count > 0;
   const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
   const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
-  const urgent = state.debts.filter(d => !d.isSettled && d.dueDate && daysUntil(d.dueDate) <= 7);
-  const dueRec = state.recurring.filter(r => r.active && r.nextDueDate <= todayISO());
-  const dueCards = upcomingCreditCards();
+  const allAlerts = collectUrgentAlerts();
   const alertBuds = budgetStatuses(now).filter(b => b.isExceeded || b.isWarning);
+  const activeAlertsCount = state.priceAlerts.filter(a => a.active).length;
   const recent = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
 
   return `
@@ -619,7 +732,7 @@ function renderHome() {
         <span class="hero-pill">${fmtMonthYear(now)}</span>
       </div>
       <div class="hero-amount">${fmtMoney(net)}</div>
-      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Servet (Kasa + Altın + Döviz): <strong>${fmtMoney(totalWealth)}</strong></div>` : ''}
+      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Servet (Kasa + Mevduat + Altın + Döviz): <strong>${fmtMoney(totalWealth)}</strong>${depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : ''}</div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gider</div><div class="hero-stat-val" style="color:#fca5a5;">${fmtMoney(tot.expense)}</div></div>
@@ -629,8 +742,60 @@ function renderHome() {
     <section class="grid-4">
       <button class="quick-btn" onclick="openTxModal('income')"><span class="quick-ico" style="background:rgba(22,163,74,.14);color:#16a34a;">+</span><span class="quick-lbl">Gelir</span></button>
       <button class="quick-btn" onclick="openTxModal('expense')"><span class="quick-ico" style="background:rgba(220,38,38,.14);color:#dc2626;">−</span><span class="quick-lbl">Gider</span></button>
-      <button class="quick-btn" onclick="openTxModal('transfer')"><span class="quick-ico" style="background:rgba(37,99,235,.14);color:#2563eb;">⇄</span><span class="quick-lbl">Transfer</span></button>
-      <button class="quick-btn" onclick="switchTab('assets')"><span class="quick-ico" style="background:rgba(217,119,6,.16);color:#b45309;">🪙</span><span class="quick-lbl">Altın/Döviz</span></button>
+      <button class="quick-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><span class="quick-ico" style="background:rgba(67,56,202,.15);color:#4338ca;">🏦</span><span class="quick-lbl">Mevduat</span></button>
+      <button class="quick-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><span class="quick-ico" style="background:rgba(5,150,105,.15);color:#059669;">📅</span><span class="quick-lbl">Kira/Plan</span></button>
+    </section>
+
+    <!-- Unified Upcoming Reminders & Alerts Banner -->
+    ${allAlerts.length ? `
+      <div class="alert-box alert-amber col" style="gap:8px;">
+        <div class="row-between">
+          <span class="xs extrabold amber">🔔 Yaklaşan Vadeler & Alarmlar (${allAlerts.length})</span>
+          <button class="chip" style="padding:3px 8px;font-size:11px;" onclick="exportAllRemindersToCalendar()">iPhone'a Aktar (.ics)</button>
+        </div>
+        ${allAlerts.slice(0, 4).map(al => {
+          const dayTxt = al.type === 'price' ? 'Hedef!' : (al.days < 0 ? (Math.abs(al.days) + 'g geçti') : al.days === 0 ? 'Bugün!' : (al.days + 'g kaldı'));
+          const onClick = al.type === 'deposit' ? "ui.assetsSubTab='deposits';switchTab('assets')"
+            : al.type === 'rental' ? "ui.planSubTab='rentals';switchTab('plan')"
+            : al.type === 'recurring' ? "ui.planSubTab='payments';switchTab('plan')"
+            : al.type === 'price' ? "ui.planSubTab='alerts';switchTab('plan')"
+            : al.type === 'debt' ? "switchTab('debts')" : "switchTab('settings')";
+          return `
+            <button class="row-between xs" style="width:100%;text-align:left;padding:5px 0;border-top:1px solid rgba(217,119,6,0.18);" onclick="${onClick}">
+              <div class="grow">
+                <div class="bold truncate">${esc(al.title)}</div>
+                ${al.sub ? `<div class="muted truncate" style="font-size:11px;">${esc(al.sub)}</div>` : ''}
+              </div>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular">${fmtMoney(al.amount)}</div>
+                <div class="${al.days <= 0 ? 'red' : 'amber'} bold" style="font-size:11px;">${dayTxt}</div>
+              </div>
+            </button>`;
+        }).join('')}
+      </div>` : ''}
+
+    <!-- 2x2 Finance Modules Hub -->
+    <section class="grid-2">
+      <button class="card card-pad" style="text-align:left;border-color:rgba(67,56,202,0.34);" onclick="ui.assetsSubTab='deposits';switchTab('assets')">
+        <div class="xs bold indigo">🏦 Vadeli Mevduat</div>
+        <div class="extrabold tabular indigo" style="font-size:15px;margin-top:4px;">${fmtMoney(depSum.totalMaturity)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${depSum.count ? (depSum.count + ' aktif • Faiz +' + fmtMoney(depSum.totalNetInterest)) : 'Faiz & vade ekle ›'}</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(5,150,105,0.34);" onclick="ui.planSubTab='rentals';switchTab('plan')">
+        <div class="xs bold green">🏠 Kira Gelirleri</div>
+        <div class="extrabold tabular green" style="font-size:15px;margin-top:4px;">${fmtMoney(rentSum.monthlyTotal)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${rentSum.count ? (rentSum.pendingCount ? rentSum.pendingCount + ' bekleyen kira' : '✓ Tümü tahsil edildi') : 'Kira günü ekle ›'}</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(217,119,6,0.36);" onclick="ui.assetsSubTab='gold';switchTab('assets')">
+        <div class="xs bold amber">🪙 Altın & 💱 Döviz</div>
+        <div class="extrabold tabular amber" style="font-size:15px;margin-top:4px;">${fmtMoney(goldSum.totalValue + fxSum.totalValue)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${(state.goldItems.length || state.fxItems.length) ? (fmtGrams(goldSum.totalGrams) + ' • ' + state.fxItems.length + ' döviz') : 'Portföy ekle ›'}</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(37,99,235,0.34);" onclick="ui.planSubTab='payments';switchTab('plan')">
+        <div class="xs bold blue">📅 Ödeme & 🎯 Alarm</div>
+        <div class="extrabold tabular blue" style="font-size:15px;margin-top:4px;">${state.recurring.filter(r => r.active).length} plan • ${activeAlertsCount} alarm</div>
+        <div class="xs muted truncate" style="margin-top:2px;">Fatura, kredi, hedef kur ›</div>
+      </button>
     </section>
 
     <!-- Quick Favorite Templates -->
@@ -649,20 +814,6 @@ function renderHome() {
           <button class="chip muted" onclick="openTemplateModal()">⚡ Örn: Kahve 120 ₺, Yakıt 1.000 ₺ (tek dokunuşla ekle)</button>`}
       </div>
     </section>
-
-    <!-- Gold & FX Portfolio Summary -->
-    <div class="grid-2">
-      <button class="card card-pad" style="text-align:left;border-color:rgba(217,119,6,0.36);" onclick="ui.assetsSubTab='gold';switchTab('assets')">
-        <div class="xs bold amber">🪙 Altın & Bilezik</div>
-        <div class="extrabold tabular amber" style="font-size:15px;margin-top:4px;">${fmtMoney(goldSum.totalValue)}</div>
-        <div class="xs muted truncate" style="margin-top:2px;">${state.goldItems.length ? fmtGrams(goldSum.totalGrams) : 'Ekle / fiyat çek ›'}</div>
-      </button>
-      <button class="card card-pad" style="text-align:left;border-color:rgba(37,99,235,0.36);" onclick="ui.assetsSubTab='fx';switchTab('assets')">
-        <div class="xs bold blue">💱 Döviz ($ / € / £)</div>
-        <div class="extrabold tabular blue" style="font-size:15px;margin-top:4px;">${fmtMoney(fxSum.totalValue)}</div>
-        <div class="xs muted truncate" style="margin-top:2px;">${state.fxItems.length ? Object.entries(fxSum.byCode).map(([k, v]) => v.toLocaleString('tr-TR', { maximumFractionDigits: 0 }) + ' ' + k).join(' • ') : 'Ekle / kur çek ›'}</div>
-      </button>
-    </div>
 
     <!-- Accounts & Credit Cards Carousel -->
     <section class="col">
@@ -701,34 +852,6 @@ function renderHome() {
         <div class="extrabold green tabular" style="font-size:15px;margin-top:4px;">${fmtMoney(openRec)}</div>
       </button>
     </section>
-
-    ${dueCards.length ? `
-      <div class="alert-box alert-purple col">
-        <div class="xs extrabold" style="color:#7c3aed;">💳 Yaklaşan Kredi Kartı Son Ödeme (${dueCards.length})</div>
-        ${dueCards.map(c => `<div class="xs">${esc(c.account.name)} • ${c.days === 0 ? 'Bugün son gün!' : (c.days + ' gün kaldı')} (${fmtDateShort(c.dueDate)})</div>`).join('')}
-      </div>` : ''}
-
-    ${urgent.length ? `
-      <button class="alert-box alert-amber row-between" onclick="switchTab('debts')">
-        <div class="grow">
-          <div class="xs extrabold amber">Vadesi Yaklaşan / Geciken (${urgent.length})</div>
-          <div class="xs truncate" style="margin-top:2px;">${urgent.slice(0,2).map(d => esc(d.personName) + ' (' + fmtMoney(debtRemaining(d)) + ')').join(' • ')}</div>
-        </div>
-        <span class="bold">›</span>
-      </button>` : ''}
-
-    ${dueRec.length ? `
-      <div class="alert-box alert-blue col">
-        <div class="row-between">
-          <span class="xs extrabold blue">Günü Gelen Sabit Ödemeler (${dueRec.length})</span>
-          <button class="xs bold blue" onclick="openRecurringModal()">Tümü</button>
-        </div>
-        ${dueRec.slice(0,2).map(r => `
-          <div class="row-between xs">
-            <span class="bold truncate">${esc(r.title)} • ${fmtMoney(r.amount)}</span>
-            <button onclick="executeRecurring('${r.id}')" style="background:#2563eb;color:#fff;padding:4px 10px;border-radius:8px;font-weight:700;flex-shrink:0;">İşle</button>
-          </div>`).join('')}
-      </div>` : ''}
 
     ${alertBuds.length ? `
       <button class="alert-box ${alertBuds.some(b => b.isExceeded) ? 'alert-red' : 'alert-amber'} row-between" onclick="switchTab('reports')">
@@ -907,14 +1030,16 @@ async function shareDebtSummary(debtId) {
   }
 }
 
-// ---- Assets Screen (Gold + FX) ----
+// ---- Assets Screen (Gold + FX + Deposits) ----
 function renderAssets() {
+  const sub = ui.assetsSubTab || 'gold';
   return `
-    <div class="seg seg-2">
-      <button class="${ui.assetsSubTab === 'gold' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='gold';render()">🪙 Altın & Bilezik</button>
-      <button class="${ui.assetsSubTab === 'fx' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='fx';render()">💱 Döviz ($ / € / £)</button>
+    <div class="seg">
+      <button class="${sub === 'gold' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='gold';render()">🪙 Altın</button>
+      <button class="${sub === 'fx' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='fx';render()">💱 Döviz</button>
+      <button class="${sub === 'deposits' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='deposits';render()">🏦 Mevduat</button>
     </div>
-    ${ui.assetsSubTab === 'gold' ? renderGoldSection() : renderFxSection()}`;
+    ${sub === 'gold' ? renderGoldSection() : sub === 'fx' ? renderFxSection() : (typeof renderDepositsSection === 'function' ? renderDepositsSection() : '')}`;
 }
 
 function renderGoldSection() {
@@ -948,8 +1073,8 @@ function renderGoldSection() {
       <div class="row-between">
         <div><h2 class="sec-title">Güncel Altın Fiyatları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
         <div class="row" style="gap:8px;">
-          <button class="btn-link" onclick="fetchLiveGoldAndFx()">↻ Güncelle</button>
-          <button class="btn-link" style="color:#b47312;" onclick="openGoldPricesModal()">Elle Düzenle</button>
+          <button class="btn-link" onclick="openPriceAlertModal('','gold')">🎯 Alarm</button>
+          <button class="btn-link" style="color:#b47312;" onclick="openGoldPricesModal()">Düzenle</button>
         </div>
       </div>
       <div class="grid-2">
@@ -1014,8 +1139,8 @@ function renderFxSection() {
       <div class="row-between">
         <div><h2 class="sec-title">Güncel Döviz Kurları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
         <div class="row" style="gap:8px;">
-          <button class="btn-link" onclick="fetchLiveGoldAndFx()">↻ Güncelle</button>
-          <button class="btn-link" style="color:#2563eb;" onclick="openFxRatesModal()">Elle Düzenle</button>
+          <button class="btn-link" onclick="openPriceAlertModal('','fx')">🎯 Alarm</button>
+          <button class="btn-link" style="color:#2563eb;" onclick="openFxRatesModal()">Düzenle</button>
         </div>
       </div>
       <div class="grid-2">
@@ -1143,9 +1268,22 @@ function renderReports() {
 }
 
 // ---- Settings Screen ----
+function toggleDefaultRemindDay(day) {
+  const cur = new Set(state.settings.defaultRemindDays || [3, 0]);
+  if (cur.has(day) && cur.size > 1) cur.delete(day);
+  else cur.add(day);
+  state.settings.defaultRemindDays = [...cur].sort((a, b) => b - a);
+  saveState(); render(); toast('Varsayılan hatırlatma günleri güncellendi.');
+}
+
 function renderSettings() {
   const pinOn = !!state.settings.pinHash;
   const theme = state.settings.theme || 'system';
+  const defRemind = new Set(state.settings.defaultRemindDays || [3, 0]);
+  const activeDepCount = state.deposits.filter(d => d.status !== 'closed').length;
+  const activeRentCount = state.rentals.filter(r => r.active !== false).length;
+  const activeRecCount = state.recurring.filter(r => r.active).length;
+  const activeAlertCount = state.priceAlerts.filter(a => a.active).length;
   return `
     <div class="col">
       <div class="row-between"><h2 class="sec-title">Kasalar & Kredi Kartları</h2><button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button></div>
@@ -1162,10 +1300,13 @@ function renderSettings() {
     </div>
 
     <div class="col">
-      <h2 class="sec-title">Planlama, Kategoriler & Varlıklar</h2>
+      <h2 class="sec-title">Finans Modülleri & Planlama</h2>
       <div class="card divide">
-        <button class="list-btn" onclick="switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openRecurringModal()"><div><div class="bold">Sabit Ödemeler & Abonelikler</div><div class="xs muted">${state.recurring.length ? state.recurring.filter(r => r.active).length + ' aktif kayıt' : 'Kira, fatura, abonelik, maaş tanımla'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><div><div class="bold">🏦 Vadeli Mevduat / Faiz Takibi</div><div class="xs muted">${activeDepCount ? activeDepCount + ' aktif vadeli mevduat' : 'Banka, ana para, faiz & vade sonu takibi'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & aylık tahsilat hatırlatması'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.planSubTab='alerts';switchTab('plan')"><div><div class="bold">🎯 Altın & Döviz Fiyat Alarmları</div><div class="xs muted">${activeAlertCount ? activeAlertCount + ' aktif hedef fiyat alarmı' : 'Hedef kur / gram fiyatı belirle'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="ui.assetsSubTab='gold';switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openBudgetModal()"><div><div class="bold">Aylık Bütçe Limiti Ekle</div><div class="xs muted">${state.budgets.length ? state.budgets.length + ' tanımlı limit' : 'Genel veya kategori bazlı sınır'}</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openCategoryManagerModal()"><div><div class="bold">Kategorileri Yönet</div><div class="xs muted">${state.categories.length} kategori (özel ekle / sil)</div></div><span class="bold">›</span></button>
         <button class="list-btn" onclick="openTemplateManagerModal()"><div><div class="bold">Hızlı Şablonları Yönet</div><div class="xs muted">${state.templates.length} tek dokunuşluk şablon</div></div><span class="bold">›</span></button>
@@ -1173,14 +1314,23 @@ function renderSettings() {
     </div>
 
     <div class="col">
-      <h2 class="sec-title">Bildirimler & iPhone Hatırlatıcıları</h2>
+      <h2 class="sec-title">Bildirimler & iPhone Yerli Alarmları</h2>
       <div class="card divide">
+        <div class="card-pad col" style="gap:8px;">
+          <div class="bold">Varsayılan Hatırlatma Günleri</div>
+          <div class="xs muted">Yeni eklenen mevduat, kira, ödeme ve borçlarda seçili gelir</div>
+          <div class="wrap">
+            ${[[7,'7 gün önce'],[3,'3 gün önce'],[1,'1 gün önce'],[0,'Tam günü']].map(([d, l]) =>
+              `<button class="chip ${defRemind.has(d) ? 'active' : ''}" onclick="toggleDefaultRemindDay(${d})">${l}</button>`
+            ).join('')}
+          </div>
+        </div>
         <div class="list-btn">
-          <div><div class="bold">Uygulama Bildirimleri & İkon Rozeti</div><div class="xs muted">${state.settings.notificationsEnabled ? 'Aktif — vade & bütçe uyarıları gösterilir' : 'Kapalı — uygulama içi bildirim & rozet'}</div></div>
+          <div><div class="bold">Uygulama İçi Bildirim & İkon Rozeti</div><div class="xs muted">${state.settings.notificationsEnabled ? 'Aktif — vade & bütçe rozeti gösterilir' : 'Kapalı — uygulama içi bildirim & rozet'}</div></div>
           <button class="${state.settings.notificationsEnabled ? 'btn-danger-soft' : 'btn-primary'}" onclick="toggleNotifications()">${state.settings.notificationsEnabled ? 'Kapat' : 'Aç'}</button>
         </div>
         <button class="list-btn" onclick="exportAllRemindersToCalendar()">
-          <div><div class="bold">🔔 Tüm Vadeleri iPhone Takvime Aktar (.ics)</div><div class="xs muted">Uygulama kapalıyken bile iPhone kilit ekranında çalan yerli alarm ekler</div></div>
+          <div><div class="bold">🔔 Tüm Alarmları iPhone'a Aktar (.ics)</div><div class="xs muted">Mevduat, kira, kredi, kart ve borçlar kapalıyken bile çalar</div></div>
           <span class="xs extrabold" style="color:#0f6b5b;">Aktar</span>
         </button>
       </div>
@@ -1189,9 +1339,11 @@ function renderSettings() {
     <div class="col">
       <h2 class="sec-title">Yedekleme & Dışa Aktarma</h2>
       <div class="card divide">
-        <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, işlem, borç, bütçe, altın ve döviz</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
+        <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, mevduat, kira, borç, altın ve döviz</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
         <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Eski veya yeni yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
         <button class="list-btn" onclick="exportTransactionsCsv()"><div><div class="bold">İşlemleri CSV (Excel) İndir</div><div class="xs muted">Gelir, gider ve transfer tablosu</div></div><span class="xs extrabold green">CSV</span></button>
+        <button class="list-btn" onclick="exportDepositsCsv()"><div><div class="bold">Vadeli Mevduatları CSV İndir</div><div class="xs muted">Banka, ana para, net faiz ve vade listesi</div></div><span class="xs extrabold indigo">CSV</span></button>
+        <button class="list-btn" onclick="exportRentalsCsv()"><div><div class="bold">Kira Gelirlerini CSV İndir</div><div class="xs muted">Mülk, kiracı ve aylık kira tablosu</div></div><span class="xs extrabold green">CSV</span></button>
         <button class="list-btn" onclick="exportDebtsCsv()"><div><div class="bold">Borç & Alacakları CSV İndir</div><div class="xs muted">Kişi bazlı vade ve kalan raporu</div></div><span class="xs extrabold amber">CSV</span></button>
         <button class="list-btn" onclick="exportGoldCsv()"><div><div class="bold">Altın & Bilezikleri CSV İndir</div><div class="xs muted">Gram, has gram, değer ve kâr/zarar</div></div><span class="xs extrabold amber">CSV</span></button>
         <button class="list-btn" onclick="exportFxCsv()"><div><div class="bold">Döviz Portföyünü CSV İndir</div><div class="xs muted">USD, EUR, GBP, CHF tablosu</div></div><span class="xs extrabold blue">CSV</span></button>
@@ -1396,6 +1548,7 @@ function openDebtModal(defaultDir, editId) {
         <div><label class="field-lbl">Toplam Tutar (${state.settings.currency})</label><input id="debt-total" required type="text" inputmode="decimal" value="${d ? String(d.totalAmount).replace('.', ',') : ''}" placeholder="0,00" /></div>
         <div><label class="field-lbl">Vade Tarihi</label><input id="debt-due" type="date" value="${d && d.dueDate ? d.dueDate : ''}" /></div>
       </div>
+      ${typeof renderRemindDaysPicker === 'function' ? renderRemindDaysPicker('debt', d ? d.remindDays : defaultRemindDays()) : ''}
       <div><label class="field-lbl">Not / Telefon</label><input id="debt-note" value="${esc(d ? d.note : '')}" placeholder="İsteğe bağlı" /></div>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
@@ -1407,14 +1560,15 @@ function submitDebt(e, editId) {
   const totalAmount = parseAmount(document.getElementById('debt-total').value);
   const dueDate = document.getElementById('debt-due').value || null;
   const note = document.getElementById('debt-note').value.trim();
+  const remindDays = typeof readRemindDaysPicker === 'function' ? readRemindDaysPicker('debt') : [3, 0];
   if (!personName || !totalAmount || totalAmount <= 0) return toast('Geçerli kişi ve tutar girin.');
   if (editId) {
     const i = state.debts.findIndex(x => x.id === editId);
     if (i >= 0) {
       const paid = state.debts[i].paidAmount || 0;
-      state.debts[i] = Object.assign({}, state.debts[i], { direction, personName, totalAmount, dueDate, note, isSettled: (totalAmount - paid) <= 0.005 });
+      state.debts[i] = Object.assign({}, state.debts[i], { direction, personName, totalAmount, dueDate, note, remindDays, isSettled: (totalAmount - paid) <= 0.005 });
     }
-  } else state.debts.unshift({ id: uid('debt'), direction, personName, totalAmount, paidAmount: 0, dueDate, note, isSettled: false, payments: [] });
+  } else state.debts.unshift({ id: uid('debt'), direction, personName, totalAmount, paidAmount: 0, dueDate, note, remindDays, isSettled: false, payments: [] });
   saveState(); closeModal(); render(); toast('Borç/Alacak kaydedildi.');
 }
 function deleteDebt(id) { state.debts = state.debts.filter(d => d.id !== id); saveState(); closeModal(); render(); toast('Kayıt silindi.'); }
@@ -1492,47 +1646,50 @@ function revertDebtPayment(debtId, payId) {
   saveState(); openDebtDetailModal(debtId); render(); toast('Ödeme geri alındı.');
 }
 
-// ---- Recurring Modals ----
+// ---- Recurring / Scheduled Payments & Loan Installments Modals ----
 function openRecurringModal() {
-  const items = state.recurring;
-  showModal(`
-    <div class="col" style="gap:12px;">
-      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Sabit Ödemeler & Gelirler</h3><div class="row"><button class="btn-primary" onclick="openRecurringFormModal()">+ Ekle</button><button class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
-      <div class="col" style="gap:10px;">${items.length ? items.map(r => `
-        <div style="background:var(--soft);border-radius:16px;padding:12px;" class="col">
-          <div class="row-between">
-            <button style="text-align:left;" class="grow" onclick="openRecurringFormModal('${r.id}')">
-              <div class="bold truncate">${esc(r.title)}</div>
-              <div class="xs muted">${FREQ_LABELS[r.frequency]} • ${(accById(r.accountId)?.name) || 'Hesap'}${r.autoPost ? ' • Otomatik' : ''}</div>
-            </button>
-            <div class="extrabold ${r.type === 'income' ? 'green' : 'red'}">${fmtMoney(r.type === 'income' ? r.amount : -r.amount, { showPlus: r.type === 'income' })}</div>
-          </div>
-          <div class="row-between xs">
-            <span class="${r.nextDueDate <= todayISO() ? 'amber bold' : 'muted'}">Sonraki: ${fmtDateShort(r.nextDueDate)}</span>
-            <div class="row" style="gap:5px;">
-              <button class="chip" style="padding:4px 8px;" onclick="exportRecurringCalendar('${r.id}')" title="iPhone Hatırlatıcı">🔔</button>
-              <button class="chip" onclick="skipRecurring('${r.id}')">Atla</button>
-              <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="executeRecurring('${r.id}')">İşle</button>
-            </div>
-          </div>
-        </div>`).join('') : '<div class="xs muted empty">Kira, fatura, abonelik veya maaş ekleyerek düzenli takip edebilirsiniz.</div>'}</div>
-    </div>`);
+  ui.planSubTab = 'payments';
+  closeModal();
+  switchTab('plan');
 }
 function openRecurringFormModal(editId) {
   const r = editId ? state.recurring.find(x => x.id === editId) : null;
+  const kinds = typeof RECURRING_KINDS !== 'undefined' ? RECURRING_KINDS : { bill: { label: 'Fatura', icon: '🧾' } };
   showModal(`
     <form onsubmit="submitRecurring(event,'${r ? r.id : ''}')" class="col" style="gap:11px;">
-      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${r ? 'Sabit Kaydı Düzenle' : 'Yeni Sabit Ödeme / Gelir'}</h3><div class="row">${r ? `<button type="button" class="btn-danger-soft" onclick="deleteRecurring('${r.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="openRecurringModal()">Geri</button></div></div>
-      <select id="rec-type"><option value="expense" ${(!r || r.type === 'expense') ? 'selected' : ''}>Sabit Gider</option><option value="income" ${r && r.type === 'income' ? 'selected' : ''}>Sabit Gelir</option></select>
-      <input id="rec-title" required value="${esc(r ? r.title : '')}" placeholder="Örn: Ev Kirası, İnternet, Netflix" />
-      <div class="grid-2">
-        <input id="rec-amount" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="Tutar (${state.settings.currency})" />
-        <select id="rec-freq"><option value="monthly" ${(!r || r.frequency === 'monthly') ? 'selected' : ''}>Aylık</option><option value="weekly" ${r && r.frequency === 'weekly' ? 'selected' : ''}>Haftalık</option><option value="yearly" ${r && r.frequency === 'yearly' ? 'selected' : ''}>Yıllık</option></select>
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${r ? 'Ödeme / Kredi Düzenle' : 'Yeni Ödeme, Fatura / Kredi'}</h3>
+        <div class="row">
+          ${r ? `<button type="button" class="btn-danger-soft" onclick="deleteRecurring('${r.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
       </div>
       <div class="grid-2">
-        <input id="rec-date" type="date" value="${r ? r.nextDueDate : todayISO()}" />
-        <select id="rec-acc">${state.accounts.map(a => `<option value="${a.id}" ${(r ? r.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+        <div>
+          <label class="field-lbl">Yön</label>
+          <select id="rec-type"><option value="expense" ${(!r || r.type === 'expense') ? 'selected' : ''}>Ödeme / Gider</option><option value="income" ${r && r.type === 'income' ? 'selected' : ''}>Düzenli Gelir</option></select>
+        </div>
+        <div>
+          <label class="field-lbl">Ödeme Türü</label>
+          <select id="rec-kind">
+            ${Object.entries(kinds).map(([k, v]) => `<option value="${k}" ${(r ? (r.kind || 'bill') : 'bill') === k ? 'selected' : ''}>${v.icon} ${v.label}</option>`).join('')}
+          </select>
+        </div>
       </div>
+      <div><label class="field-lbl">Başlık</label><input id="rec-title" required value="${esc(r ? r.title : '')}" placeholder="Örn: İhtiyaç Kredisi, Elektrik Faturası, Aidat" /></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Tutar (${state.settings.currency})</label><input id="rec-amount" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="0,00" /></div>
+        <div><label class="field-lbl">Sıklık</label><select id="rec-freq"><option value="monthly" ${(!r || r.frequency === 'monthly') ? 'selected' : ''}>Aylık</option><option value="weekly" ${r && r.frequency === 'weekly' ? 'selected' : ''}>Haftalık</option><option value="yearly" ${r && r.frequency === 'yearly' ? 'selected' : ''}>Yıllık</option></select></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Sonraki Ödeme Tarihi</label><input id="rec-date" type="date" value="${r ? r.nextDueDate : todayISO()}" /></div>
+        <div><label class="field-lbl">Hesap / Kasa</label><select id="rec-acc">${state.accounts.map(a => `<option value="${a.id}" ${(r ? r.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Toplam Taksit (isteğe bağlı)</label><input id="rec-tot-inst" type="number" min="0" max="240" value="${r && r.totalInstallments ? r.totalInstallments : ''}" placeholder="Örn: 12 (süresizse boş)" /></div>
+        <div><label class="field-lbl">Ödenen Taksit</label><input id="rec-paid-inst" type="number" min="0" max="240" value="${r && r.paidInstallments ? r.paidInstallments : ''}" placeholder="Örn: 3" /></div>
+      </div>
+      ${typeof renderRemindDaysPicker === 'function' ? renderRemindDaysPicker('rec', r ? r.remindDays : defaultRemindDays()) : ''}
       <label class="row xs bold"><input id="rec-auto" type="checkbox" ${r && r.autoPost ? 'checked' : ''} /> Günü gelince kasaya otomatik işle</label>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
@@ -1540,30 +1697,45 @@ function openRecurringFormModal(editId) {
 function submitRecurring(e, editId) {
   e.preventDefault();
   const type = document.getElementById('rec-type').value;
+  const kind = document.getElementById('rec-kind')?.value || 'bill';
   const title = document.getElementById('rec-title').value.trim();
   const amount = parseAmount(document.getElementById('rec-amount').value);
   const frequency = document.getElementById('rec-freq').value;
   const nextDueDate = document.getElementById('rec-date').value || todayISO();
   const accountId = document.getElementById('rec-acc').value;
+  const totalInstallments = Math.max(0, parseInt(document.getElementById('rec-tot-inst')?.value || '0', 10) || 0);
+  const paidInstallments = Math.max(0, parseInt(document.getElementById('rec-paid-inst')?.value || '0', 10) || 0);
+  const remindDays = typeof readRemindDaysPicker === 'function' ? readRemindDaysPicker('rec') : [3, 0];
   const autoPost = document.getElementById('rec-auto').checked;
   if (!title || !amount || amount <= 0) return toast('Geçerli başlık ve tutar girin.');
   const cat = state.categories.find(c => c.type === type);
+  const isActive = totalInstallments > 0 ? paidInstallments < totalInstallments : true;
   if (editId) {
     const i = state.recurring.findIndex(x => x.id === editId);
-    if (i >= 0) state.recurring[i] = Object.assign({}, state.recurring[i], { type, title, amount, frequency, nextDueDate, accountId, autoPost });
-  } else state.recurring.push({ id: uid('rec'), type, title, amount, frequency, nextDueDate, accountId, categoryId: cat ? cat.id : null, autoPost, active: true, note: '' });
-  processAutoRecurring(); saveState(); openRecurringModal(); render(); toast('Sabit kayıt kaydedildi.');
+    if (i >= 0) state.recurring[i] = Object.assign({}, state.recurring[i], { type, kind, title, amount, frequency, nextDueDate, accountId, totalInstallments, paidInstallments, remindDays, autoPost, active: isActive });
+  } else state.recurring.push({ id: uid('rec'), type, kind, title, amount, frequency, nextDueDate, accountId, categoryId: cat ? cat.id : null, totalInstallments, paidInstallments, remindDays, autoPost, active: isActive, note: '' });
+  processAutoRecurring(); saveState(); closeModal(); render(); toast('Ödeme / Kredi kaydı kaydedildi.');
 }
 function executeRecurring(id) {
   const r = state.recurring.find(x => x.id === id); if (!r) return;
-  state.transactions.unshift({ id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null, categoryId: r.categoryId, title: r.title, note: 'Sabit tekrarlayan (' + FREQ_LABELS[r.frequency] + ')', date: todayISO() });
+  const hasInst = Number(r.totalInstallments) > 0;
+  const nextPaid = hasInst ? (Number(r.paidInstallments) || 0) + 1 : 0;
+  const instLabel = hasInst ? ` (${nextPaid}/${r.totalInstallments})` : '';
+  state.transactions.unshift({
+    id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null,
+    categoryId: r.categoryId, title: r.title + instLabel,
+    note: 'Planlı kayıt (' + FREQ_LABELS[r.frequency] + ')', date: todayISO()
+  });
+  if (hasInst) {
+    r.paidInstallments = nextPaid;
+    if (r.paidInstallments >= r.totalInstallments) r.active = false;
+  }
   r.nextDueDate = advanceDate(r.nextDueDate, r.frequency);
   saveState(); render();
-  if (document.getElementById('modal-root').classList.contains('open')) openRecurringModal();
-  toast('"' + r.title + '" kasaya işlendi.');
+  toast('"' + r.title + instLabel + '" kasaya işlendi.');
 }
-function skipRecurring(id) { const r = state.recurring.find(x => x.id === id); if (!r) return; r.nextDueDate = advanceDate(r.nextDueDate, r.frequency); saveState(); openRecurringModal(); render(); toast('Bu dönem atlandı.'); }
-function deleteRecurring(id) { state.recurring = state.recurring.filter(x => x.id !== id); saveState(); openRecurringModal(); render(); toast('Sabit kayıt silindi.'); }
+function skipRecurring(id) { const r = state.recurring.find(x => x.id === id); if (!r) return; r.nextDueDate = advanceDate(r.nextDueDate, r.frequency); saveState(); closeModal(); render(); toast('Bu dönem atlandı.'); }
+function deleteRecurring(id) { state.recurring = state.recurring.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Ödeme / Kredi kaydı silindi.'); }
 
 // ---- Budget Modal ----
 function openBudgetModal(editId) {
@@ -1721,7 +1893,9 @@ function submitGoldPrices(e) {
     state.goldPrices[t.id] = (v && v > 0) ? v : 0;
   }
   state.goldPrices.updatedAt = todayISO();
-  saveState(); closeModal(); render(); toast('Güncel altın fiyatları kaydedildi.');
+  saveState(); closeModal();
+  if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
+  render(); toast('Güncel altın fiyatları kaydedildi.');
 }
 
 function openGoldItemModal(editId) {
@@ -1831,7 +2005,9 @@ function submitFxRates(e) {
     state.fxRates[c.code] = (v && v > 0) ? v : 0;
   }
   state.fxRates.updatedAt = todayISO();
-  saveState(); closeModal(); render(); toast('Döviz kurları kaydedildi.');
+  saveState(); closeModal();
+  if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
+  render(); toast('Döviz kurları kaydedildi.');
 }
 
 function openFxItemModal(editId) {
@@ -1954,7 +2130,9 @@ async function fetchLiveGoldAndFx() {
     if (chfData && chfData.chf && chfData.chf[curCode]) state.fxRates.CHF = Number(chfData.chf[curCode].toFixed(2));
     state.fxRates.updatedAt = dateStamp;
 
-    saveState(); render();
+    saveState();
+    if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
+    render();
     toast('Altın ve döviz kurları güncellendi!');
   } catch (e) {
     if (b1) { b1.disabled = false; b1.textContent = '↻ Fiyatları Güncelle'; }
@@ -1968,7 +2146,7 @@ function openResetConfirmModal() {
   showModal(`
     <div class="col" style="gap:12px;">
       <h3 style="margin:0;font-size:16px;font-weight:800;color:#dc2626;">Tüm Verileri Sıfırla</h3>
-      <div class="xs muted">Cihazdaki tüm gelir, gider, borç, sabit ödeme, bütçe, altın ve döviz kayıtları kalıcı olarak silinecek ve temiz başlangıç yapılacaktır. Öncesinde JSON yedek almanız önerilir.</div>
+      <div class="xs muted">Cihazdaki tüm gelir, gider, mevduat, kira, borç, ödeme, bütçe, altın ve döviz kayıtları kalıcı olarak silinecek ve temiz başlangıç yapılacaktır. Öncesinde JSON yedek almanız önerilir.</div>
       <div class="grid-2">
         <button class="chip" style="justify-content:center;padding:11px;" onclick="closeModal()">Vazgeç</button>
         <button class="btn-primary full" style="background:#dc2626;" onclick="executeResetAllData()">Evet, Sıfırla</button>
@@ -1993,7 +2171,7 @@ function downloadBlob(name, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function exportJsonBackup() {
-  downloadBlob('kasa_defterim_yedek_' + todayISO() + '.json', JSON.stringify({ app: 'kasa_defterim_local', version: 3, exportedAt: new Date().toISOString(), state }, null, 2), 'application/json');
+  downloadBlob('kasa_defterim_yedek_' + todayISO() + '.json', JSON.stringify({ app: 'kasa_defterim_local', version: 4, exportedAt: new Date().toISOString(), state }, null, 2), 'application/json');
   toast('JSON yedeği indirildi.');
 }
 function csvEsc(v) { const s = String(v == null ? '' : v).replace(/[\r\n]+/g, ' '); return /[;",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
@@ -2107,30 +2285,35 @@ function pinDigit(d) {
 }
 
 // ---- Boot ----
-document.getElementById('modal-root').addEventListener('click', e => { if (e.target.id === 'modal-root') closeModal(); });
-document.getElementById('json-file-input').addEventListener('change', async e => {
-  const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
-  try {
-    const p = JSON.parse(await file.text());
-    if (p.app !== 'kasa_defterim_local' || !p.state || !p.state.accounts) throw new Error();
-    state = normalizeState(p.state);
-    saveState(); render(); toast('Yedek başarıyla geri yüklendi.');
-  } catch (err) { toast('Yedek dosyası okunamadı.'); }
-});
-
-applyTheme();
-processAutoRecurring();
-render();
-if (state.settings.pinHash) startPinFlow('unlock');
-
-if ('serviceWorker' in navigator) {
-  let swRefreshing = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (swRefreshing) return;
-    swRefreshing = true;
-    window.location.reload();
+let _booted = false;
+function bootApp() {
+  if (_booted) return;
+  _booted = true;
+  document.getElementById('modal-root').addEventListener('click', e => { if (e.target.id === 'modal-root') closeModal(); });
+  document.getElementById('json-file-input').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
+    try {
+      const p = JSON.parse(await file.text());
+      if (p.app !== 'kasa_defterim_local' || !p.state || !p.state.accounts) throw new Error();
+      state = normalizeState(p.state);
+      saveState(); render(); toast('Yedek başarıyla geri yüklendi.');
+    } catch (err) { toast('Yedek dosyası okunamadı.'); }
   });
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then(reg => reg.update().catch(() => {})).catch(() => {});
-  });
+
+  applyTheme();
+  processAutoRecurring();
+  render();
+  if (state.settings.pinHash) startPinFlow('unlock');
+
+  if ('serviceWorker' in navigator) {
+    let swRefreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swRefreshing) return;
+      swRefreshing = true;
+      window.location.reload();
+    });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').then(reg => reg.update().catch(() => {})).catch(() => {});
+    });
+  }
 }

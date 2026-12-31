@@ -1,0 +1,1048 @@
+'use strict';
+
+// ============================================================================
+// Kasa Defterim v4.0 Modules:
+// - Vadeli Mevduat / Faiz Takibi (Banka, Ana Para, Faiz %, Stopaj, Net Getiri)
+// - Kira Geliri Takibi (Mülk/Kiracı, Tahsilat Günü, Ödendi/Gecikti)
+// - Gelişmiş Ödeme, Fatura & Kredi Taksiti Takibi
+// - Altın & Döviz Hedef Fiyat Alarmları
+// - Özel Hatırlatma Günleri (7g / 3g / 1g / Tam Günü) & Çevrimdışı iOS .ics
+// ============================================================================
+
+const BANK_SUGGESTIONS = [
+  'Ziraat Bankası', 'Garanti BBVA', 'İş Bankası', 'VakıfBank', 'Halkbank',
+  'Akbank', 'Yapı Kredi', 'Enpara', 'QNB', 'DenizBank', 'ING', 'Fibabanka', 'Kuveyt Türk'
+];
+
+const RECURRING_KINDS = {
+  bill: { label: 'Fatura', icon: '🧾', color: '#d97706' },
+  loan: { label: 'Kredi Taksiti', icon: '🏦', color: '#dc2626' },
+  dues: { label: 'Aidat', icon: '🏢', color: '#7c3aed' },
+  tax: { label: 'Sigorta / Vergi', icon: '🛡️', color: '#2563eb' },
+  subscription: { label: 'Abonelik', icon: '📱', color: '#0891b2' },
+  other: { label: 'Diğer', icon: '📌', color: '#64748b' }
+};
+
+const REMIND_OPTIONS = [
+  { days: 7, label: '7 gün önce' },
+  { days: 3, label: '3 gün önce' },
+  { days: 1, label: '1 gün önce' },
+  { days: 0, label: 'Tam gününde' }
+];
+
+function normalizeRemindDays(arr, fallback) {
+  const fb = Array.isArray(fallback) && fallback.length ? fallback : [3, 0];
+  if (!Array.isArray(arr) || !arr.length) return fb.slice();
+  const clean = [...new Set(arr.map(Number).filter(n => !isNaN(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
+  return clean.length ? clean : fb.slice();
+}
+
+function defaultRemindDays() {
+  return normalizeRemindDays(state.settings && state.settings.defaultRemindDays, [3, 0]);
+}
+
+function formatRemindSummary(days) {
+  const list = normalizeRemindDays(days, defaultRemindDays());
+  return list.map(d => (d === 0 ? 'Tam günü' : d + ' gün kala')).join(' + ');
+}
+
+function renderRemindDaysPicker(prefix, selectedDays) {
+  const sel = new Set(normalizeRemindDays(selectedDays, defaultRemindDays()));
+  return `
+    <div>
+      <label class="field-lbl">Hatırlatma Günleri (iPhone Alarm & Uygulama)</label>
+      <div class="remind-grid">
+        ${REMIND_OPTIONS.map(o => `
+          <label class="remind-opt">
+            <input type="checkbox" id="${prefix}-rd-${o.days}" ${sel.has(o.days) ? 'checked' : ''} />
+            <span>${o.label}</span>
+          </label>`).join('')}
+      </div>
+    </div>`;
+}
+
+function readRemindDaysPicker(prefix) {
+  const out = [];
+  for (const o of REMIND_OPTIONS) {
+    const el = document.getElementById(prefix + '-rd-' + o.days);
+    if (el && el.checked) out.push(o.days);
+  }
+  return out.length ? out.sort((a, b) => b - a) : [0];
+}
+
+function addDaysISO(iso, days) {
+  const p = String(iso || todayISO()).slice(0, 10).split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2] + Number(days || 0));
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function daysBetweenISO(startIso, endIso) {
+  if (!startIso || !endIso) return 0;
+  const a = startIso.slice(0, 10).split('-').map(Number);
+  const b = endIso.slice(0, 10).split('-').map(Number);
+  const d1 = new Date(a[0], a[1] - 1, a[2]);
+  const d2 = new Date(b[0], b[1] - 1, b[2]);
+  return Math.max(1, Math.round((d2 - d1) / 86400000));
+}
+
+function suggestStopajRate(termDays) {
+  const d = Number(termDays) || 32;
+  if (d <= 180) return 15;
+  if (d <= 365) return 12;
+  return 10;
+}
+
+// ============================================================================
+// 1. VADELİ MEVDUAT / FAİZ TAKİBİ
+// ============================================================================
+function depositMetrics(dep) {
+  const principal = Math.max(0, Number(dep.principal) || 0);
+  const annualRate = Math.max(0, Number(dep.annualRate) || 0);
+  const taxRate = Math.max(0, Number(dep.taxRate) || 0);
+  const termDays = Math.max(1, Number(dep.termDays) || daysBetweenISO(dep.startDate, dep.maturityDate));
+  const maturityDate = dep.maturityDate || addDaysISO(dep.startDate || todayISO(), termDays);
+  const grossInterest = principal * (annualRate / 100) * (termDays / 365);
+  const taxAmount = grossInterest * (taxRate / 100);
+  const netInterest = grossInterest - taxAmount;
+  const maturityTotal = principal + netInterest;
+  const daysLeft = daysUntil(maturityDate);
+  const elapsed = Math.max(0, termDays - Math.max(0, daysLeft || 0));
+  const progressPct = Math.min(100, Math.max(0, Math.round((elapsed / termDays) * 100)));
+  return { principal, annualRate, taxRate, termDays, maturityDate, grossInterest, taxAmount, netInterest, maturityTotal, daysLeft, progressPct };
+}
+
+function depositPortfolioSummary() {
+  let count = 0, totalPrincipal = 0, totalNetInterest = 0, totalMaturity = 0;
+  let soonest = null;
+  for (const dep of state.deposits) {
+    if (dep.status === 'closed') continue;
+    const m = depositMetrics(dep);
+    count++;
+    totalPrincipal += m.principal;
+    totalNetInterest += m.netInterest;
+    totalMaturity += m.maturityTotal;
+    if (!soonest || (m.daysLeft !== null && m.daysLeft < soonest.daysLeft)) {
+      soonest = { dep, daysLeft: m.daysLeft, maturityDate: m.maturityDate };
+    }
+  }
+  return { count, totalPrincipal, totalNetInterest, totalMaturity, soonest };
+}
+
+function renderDepositsSection() {
+  const sum = depositPortfolioSummary();
+  const activeList = state.deposits.filter(d => d.status !== 'closed').sort((a, b) => (a.maturityDate || '').localeCompare(b.maturityDate || ''));
+  const closedList = state.deposits.filter(d => d.status === 'closed');
+
+  return `
+    <section class="hero-deposit">
+      <div class="hero-top">
+        <span style="opacity:.92;font-weight:700;">Vadeli Mevduat — Vade Sonu Toplam</span>
+        <span class="hero-pill">${sum.count} aktif mevduat</span>
+      </div>
+      <div class="hero-amount">${fmtMoney(sum.totalMaturity)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat">
+          <div class="hero-stat-lbl">Toplam Ana Para</div>
+          <div class="hero-stat-val">${fmtMoney(sum.totalPrincipal)}</div>
+        </div>
+        <div class="hero-stat">
+          <div class="hero-stat-lbl">Net Faiz Getirisi</div>
+          <div class="hero-stat-val" style="color:#bbf7d0;">${fmtMoney(sum.totalNetInterest, { showPlus: true })}</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#4338ca;" onclick="openDepositModal()">+ Vadeli Mevduat Ekle</button>
+      <button class="btn-primary full" onclick="exportAllDepositsCalendar()">🔔 Tümünü iPhone'a Aktar</button>
+    </div>
+
+    <div class="col" style="gap:9px;">
+      <div class="row-between">
+        <h2 class="sec-title">Aktif Vadeli Mevduatlar</h2>
+        ${state.deposits.length ? '<button class="btn-link" onclick="exportDepositsCsv()">CSV İndir</button>' : ''}
+      </div>
+      ${activeList.length ? activeList.map(dep => {
+        const m = depositMetrics(dep);
+        const dl = m.daysLeft;
+        let badgeHtml = `<span class="badge-pill" style="background:rgba(79,70,229,0.14);color:#4f46e5;">${dl} gün kaldı</span>`;
+        if (dl !== null && dl < 0) badgeHtml = `<span class="badge-pill" style="background:rgba(220,38,38,0.16);color:#dc2626;">Vade ${Math.abs(dl)} gün geçti!</span>`;
+        else if (dl === 0) badgeHtml = `<span class="badge-pill" style="background:rgba(220,38,38,0.16);color:#dc2626;">Bugün vade sonu!</span>`;
+        else if (dl !== null && dl <= 3) badgeHtml = `<span class="badge-pill" style="background:rgba(217,119,6,0.18);color:#b45309;">${dl} gün kaldı!</span>`;
+
+        return `
+          <div class="card card-pad col" style="gap:10px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openDepositModal('${dep.id}')">
+                <div class="tx-badge" style="background:rgba(67,56,202,0.14);color:#4338ca;font-size:18px;">🏦</div>
+                <div class="grow">
+                  <div class="bold truncate">${esc(dep.bankName)}${dep.title ? ' • ' + esc(dep.title) : ''}</div>
+                  <div class="xs muted">%${m.annualRate.toLocaleString('tr-TR')} • ${m.termDays} gün • Stopaj %${m.taxRate}</div>
+                </div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                ${badgeHtml}
+                <div class="xs muted" style="margin-top:3px;">${fmtDateShort(m.maturityDate)}</div>
+              </div>
+            </div>
+
+            <div class="grid-3" style="background:var(--soft);border-radius:14px;padding:10px;text-align:center;">
+              <div>
+                <div class="xs muted">Ana Para</div>
+                <div class="xs extrabold tabular" style="margin-top:2px;">${fmtMoney(m.principal)}</div>
+              </div>
+              <div>
+                <div class="xs muted">Net Faiz</div>
+                <div class="xs extrabold green tabular" style="margin-top:2px;">${fmtMoney(m.netInterest, { showPlus: true })}</div>
+              </div>
+              <div>
+                <div class="xs muted">Vade Toplamı</div>
+                <div class="xs extrabold indigo tabular" style="margin-top:2px;">${fmtMoney(m.maturityTotal)}</div>
+              </div>
+            </div>
+
+            <div class="progress"><div class="progress-fill" style="width:${m.progressPct}%;background:#4338ca;"></div></div>
+
+            <div class="row-between xs">
+              <span class="muted">🔔 ${formatRemindSummary(dep.remindDays)}</span>
+              <div class="row" style="gap:6px;">
+                <button class="chip" style="padding:4px 8px;" onclick="exportDepositCalendar('${dep.id}')" title="iPhone Kilit Ekranı Alarmı">🔔 Alarm</button>
+                <button onclick="openDepositSettleModal('${dep.id}')" style="background:rgba(22,163,74,0.15);color:#16a34a;padding:5px 10px;border-radius:10px;font-weight:700;">Vade İşlemi</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz vadeli mevduat kaydı yok</div>
+          <div class="xs muted" style="margin-top:4px;">Banka, ana para, faiz oranı ve vade gününü girin; net faiz getirinizi hesaplayıp vade sonuna 3 gün kala ve tam gününde iPhone'unuzda alarm çalsın.</div>
+        </div>`}
+    </div>
+
+    ${closedList.length ? `
+      <div class="col" style="gap:8px;">
+        <h2 class="sec-title muted">Tamamlanan Mevduatlar (${closedList.length})</h2>
+        <div class="card divide">
+          ${closedList.slice(0, 6).map(dep => {
+            const m = depositMetrics(dep);
+            return `
+              <button class="list-btn" onclick="openDepositModal('${dep.id}')">
+                <div>
+                  <div class="bold">${esc(dep.bankName)}${dep.title ? ' • ' + esc(dep.title) : ''}</div>
+                  <div class="xs muted">✓ Kapandı • ${fmtDateShort(m.maturityDate)} • Ana: ${fmtMoney(m.principal)}</div>
+                </div>
+                <div style="text-align:right;">
+                  <div class="xs extrabold green tabular">${fmtMoney(m.netInterest, { showPlus: true })}</div>
+                  <div class="xs muted tabular">${fmtMoney(m.maturityTotal)}</div>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+      </div>` : ''}`;
+}
+
+function updateDepositPreview() {
+  const box = document.getElementById('dep-preview');
+  if (!box) return;
+  const principal = parseAmount(document.getElementById('dep-principal')?.value) || 0;
+  const annualRate = parseAmount(document.getElementById('dep-rate')?.value) || 0;
+  const termDays = Math.max(1, parseInt(document.getElementById('dep-days')?.value || '32', 10) || 32);
+  const taxRate = parseAmount(document.getElementById('dep-tax')?.value);
+  const safeTax = isNaN(taxRate) ? suggestStopajRate(termDays) : Math.max(0, taxRate);
+  const gross = principal * (annualRate / 100) * (termDays / 365);
+  const tax = gross * (safeTax / 100);
+  const net = gross - tax;
+  const total = principal + net;
+  box.innerHTML = `
+    <div class="row-between xs"><span class="muted">Brüt Faiz (${termDays} gün):</span><span class="bold tabular">${fmtMoney(gross, { forceShow: true })}</span></div>
+    <div class="row-between xs"><span class="muted">Stopaj Kesintisi (%${safeTax}):</span><span class="bold red tabular">−${fmtMoney(tax, { forceShow: true })}</span></div>
+    <div class="row-between xs"><span class="bold green">Net Faiz Getirisi:</span><span class="extrabold green tabular">${fmtMoney(net, { forceShow: true, showPlus: true })}</span></div>
+    <div class="row-between" style="border-top:1px solid var(--card-bd);padding-top:6px;margin-top:2px;"><span class="bold">Vade Sonu Toplam:</span><span class="extrabold indigo tabular" style="font-size:15px;">${fmtMoney(total, { forceShow: true })}</span></div>`;
+}
+
+function syncDepositDates(source) {
+  const startEl = document.getElementById('dep-start');
+  const daysEl = document.getElementById('dep-days');
+  const endEl = document.getElementById('dep-end');
+  const taxEl = document.getElementById('dep-tax');
+  if (!startEl || !daysEl || !endEl) return;
+  if (source === 'end' && endEl.value && startEl.value) {
+    const d = daysBetweenISO(startEl.value, endEl.value);
+    daysEl.value = String(d);
+    if (taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d));
+  } else {
+    const d = Math.max(1, parseInt(daysEl.value || '32', 10) || 32);
+    endEl.value = addDaysISO(startEl.value || todayISO(), d);
+    if (source === 'days' && taxEl && !taxEl.dataset.touched) taxEl.value = String(suggestStopajRate(d));
+  }
+  updateDepositPreview();
+}
+
+function openDepositModal(editId) {
+  const dep = editId ? state.deposits.find(x => x.id === editId) : null;
+  const start = dep ? dep.startDate : todayISO();
+  const days = dep ? dep.termDays : 32;
+  const end = dep ? dep.maturityDate : addDaysISO(start, days);
+  const tax = dep ? dep.taxRate : suggestStopajRate(days);
+  showModal(`
+    <form onsubmit="submitDeposit(event,'${dep ? dep.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${dep ? 'Vadeli Mevduatı Düzenle' : 'Yeni Vadeli Mevduat / Faiz'}</h3>
+        <div class="row">
+          ${dep ? `<button type="button" class="btn-danger-soft" onclick="deleteDeposit('${dep.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+
+      <div>
+        <label class="field-lbl">Banka Adı</label>
+        <input id="dep-bank" list="bank-list" required value="${esc(dep ? dep.bankName : '')}" placeholder="Örn: Ziraat Bankası, Garanti BBVA, Enpara" />
+        <datalist id="bank-list">${BANK_SUGGESTIONS.map(b => `<option value="${b}"></option>`).join('')}</datalist>
+      </div>
+
+      <div>
+        <label class="field-lbl">Hesap / Not Başlığı (isteğe bağlı)</label>
+        <input id="dep-title" value="${esc(dep ? dep.title : '')}" placeholder="Örn: 32 Günlük E-Mevduat, Hoş Geldin Faizi" />
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Ana Para (${state.settings.currency})</label>
+          <input id="dep-principal" required type="text" inputmode="decimal" value="${dep ? String(dep.principal).replace('.', ',') : ''}" placeholder="Örn: 250.000" style="font-size:17px;font-weight:800;" oninput="updateDepositPreview()" />
+        </div>
+        <div>
+          <label class="field-lbl">Yıllık Faiz Oranı (%)</label>
+          <input id="dep-rate" required type="text" inputmode="decimal" value="${dep ? String(dep.annualRate).replace('.', ',') : ''}" placeholder="Örn: 45" style="font-size:17px;font-weight:800;" oninput="updateDepositPreview()" />
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div>
+          <label class="field-lbl">Başlangıç</label>
+          <input id="dep-start" type="date" value="${start}" onchange="syncDepositDates('start')" />
+        </div>
+        <div>
+          <label class="field-lbl">Vade (Gün)</label>
+          <input id="dep-days" type="number" min="1" max="3650" value="${days}" oninput="syncDepositDates('days')" />
+        </div>
+        <div>
+          <label class="field-lbl">Stopaj (%)</label>
+          <input id="dep-tax" type="text" inputmode="decimal" value="${String(tax).replace('.', ',')}" oninput="this.dataset.touched='1';updateDepositPreview()" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Vade Bitiş Tarihi</label>
+          <input id="dep-end" type="date" value="${end}" onchange="syncDepositDates('end')" />
+        </div>
+        <div>
+          <label class="field-lbl">Bağlı Hesap</label>
+          <select id="dep-acc">${state.accounts.map(a => `<option value="${a.id}" ${(dep ? dep.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+        </div>
+      </div>
+
+      <div id="dep-preview" class="calc-preview"></div>
+
+      ${renderRemindDaysPicker('dep', dep ? dep.remindDays : defaultRemindDays())}
+
+      <div>
+        <label class="field-lbl">Ek Not</label>
+        <input id="dep-note" value="${esc(dep ? dep.note : '')}" placeholder="İsteğe bağlı not" />
+      </div>
+
+      <button type="submit" class="btn-primary full" style="background:#4338ca;">Vadeli Mevduatı Kaydet</button>
+    </form>`);
+  updateDepositPreview();
+}
+
+function submitDeposit(e, editId) {
+  e.preventDefault();
+  const bankName = document.getElementById('dep-bank').value.trim();
+  const title = document.getElementById('dep-title').value.trim();
+  const principal = parseAmount(document.getElementById('dep-principal').value);
+  const annualRate = parseAmount(document.getElementById('dep-rate').value);
+  const startDate = document.getElementById('dep-start').value || todayISO();
+  const termDays = Math.max(1, parseInt(document.getElementById('dep-days').value || '32', 10) || 32);
+  const maturityDate = document.getElementById('dep-end').value || addDaysISO(startDate, termDays);
+  const taxVal = parseAmount(document.getElementById('dep-tax').value);
+  const taxRate = isNaN(taxVal) ? suggestStopajRate(termDays) : Math.max(0, taxVal);
+  const accountId = document.getElementById('dep-acc').value;
+  const remindDays = readRemindDaysPicker('dep');
+  const note = document.getElementById('dep-note').value.trim();
+
+  if (!bankName || !principal || principal <= 0 || isNaN(annualRate) || annualRate < 0) {
+    return toast('Geçerli banka adı, ana para ve faiz oranı girin.');
+  }
+
+  const prev = editId ? state.deposits.find(x => x.id === editId) : null;
+  const obj = {
+    id: editId || uid('dep'),
+    bankName, title, principal, annualRate, taxRate,
+    startDate, termDays, maturityDate, accountId,
+    status: prev ? prev.status : 'active',
+    remindDays, note
+  };
+
+  if (editId) {
+    const i = state.deposits.findIndex(x => x.id === editId);
+    if (i >= 0) state.deposits[i] = obj;
+  } else {
+    state.deposits.unshift(obj);
+  }
+  saveState(); closeModal(); render();
+  toast('Vadeli mevduat kaydedildi! 🔔 Alarm butonuyla iPhone\'a ekleyebilirsiniz.');
+}
+
+function deleteDeposit(id) {
+  state.deposits = state.deposits.filter(x => x.id !== id);
+  saveState(); closeModal(); render(); toast('Vadeli mevduat silindi.');
+}
+
+function openDepositSettleModal(depId) {
+  const dep = state.deposits.find(x => x.id === depId); if (!dep) return;
+  const m = depositMetrics(dep);
+  showModal(`
+    <form onsubmit="submitDepositSettle(event,'${dep.id}')" class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">Vade Sonu İşlemi</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="calc-preview">
+        <div class="bold">${esc(dep.bankName)}${dep.title ? ' • ' + esc(dep.title) : ''}</div>
+        <div class="row-between xs"><span class="muted">Ana Para:</span><span class="bold tabular">${fmtMoney(m.principal, { forceShow: true })}</span></div>
+        <div class="row-between xs"><span class="muted">Net Faiz Getirisi:</span><span class="bold green tabular">${fmtMoney(m.netInterest, { forceShow: true, showPlus: true })}</span></div>
+        <div class="row-between xs"><span class="bold">Vade Sonu Toplam:</span><span class="extrabold indigo tabular">${fmtMoney(m.maturityTotal, { forceShow: true })}</span></div>
+      </div>
+      <div>
+        <label class="field-lbl">Ne Yapmak İstiyorsunuz?</label>
+        <select id="ds-action">
+          <option value="renew_compound">Vadeyi Yenile (Bileşik: Ana Para + Net Faiz ile)</option>
+          <option value="renew_principal">Vadeyi Yenile (Ana Para kalsın, Net Faizi kasaya yatır)</option>
+          <option value="close_interest">Kapat — Sadece Net Faizi kasaya gelir işle</option>
+          <option value="close_total">Kapat — Ana Para + Net Faizi kasaya gelir işle</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-lbl">Faiz / Tutar Aktarılacak Hesap</label>
+        <select id="ds-acc">${state.accounts.map(a => `<option value="${a.id}" ${dep.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      </div>
+      <button type="submit" class="btn-primary full" style="background:#16a34a;">İşlemi Onayla</button>
+    </form>`);
+}
+
+function submitDepositSettle(e, depId) {
+  e.preventDefault();
+  const dep = state.deposits.find(x => x.id === depId); if (!dep) return;
+  const m = depositMetrics(dep);
+  const action = document.getElementById('ds-action').value;
+  const accId = document.getElementById('ds-acc').value;
+  const today = todayISO();
+
+  if (action === 'renew_compound' || action === 'renew_principal') {
+    dep.status = 'closed';
+    const newStart = m.maturityDate >= today ? m.maturityDate : today;
+    const newEnd = addDaysISO(newStart, m.termDays);
+    const nextPrincipal = action === 'renew_compound' ? Number(m.maturityTotal.toFixed(2)) : m.principal;
+    if (action === 'renew_principal' && accId && m.netInterest > 0) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'income', amount: Number(m.netInterest.toFixed(2)),
+        accountId: accId, toAccountId: null, categoryId: 'c_extra',
+        title: 'Faiz Getirisi: ' + dep.bankName, note: m.termDays + ' günlük net faiz', date: today
+      });
+    }
+    state.deposits.unshift({
+      id: uid('dep'), bankName: dep.bankName, title: dep.title,
+      principal: nextPrincipal, annualRate: dep.annualRate, taxRate: dep.taxRate,
+      startDate: newStart, termDays: m.termDays, maturityDate: newEnd,
+      accountId: accId || dep.accountId, status: 'active',
+      remindDays: normalizeRemindDays(dep.remindDays), note: dep.note
+    });
+    saveState(); closeModal(); render();
+    toast('Vade yenilendi! Yeni vade sonu: ' + fmtDateShort(newEnd));
+    return;
+  }
+
+  dep.status = 'closed';
+  const creditAmt = action === 'close_total' ? Number(m.maturityTotal.toFixed(2)) : Number(m.netInterest.toFixed(2));
+  if (accId && creditAmt > 0) {
+    state.transactions.unshift({
+      id: uid('tx'), type: 'income', amount: creditAmt,
+      accountId: accId, toAccountId: null, categoryId: 'c_extra',
+      title: (action === 'close_total' ? 'Vadeli Dönüşü: ' : 'Faiz Getirisi: ') + dep.bankName,
+      note: `Ana: ${fmtMoney(m.principal, { forceShow: true })} • Net Faiz: ${fmtMoney(m.netInterest, { forceShow: true })}`,
+      date: today
+    });
+  }
+  saveState(); closeModal(); render(); toast('Vadeli mevduat kapatıldı ve kasaya işlendi.');
+}
+
+// ============================================================================
+// 2. KİRA GELİRİ TAKİBİ
+// ============================================================================
+function currentMonthKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+function rentalDueISOForMonth(dueDay, year, monthIdx) {
+  const maxD = new Date(year, monthIdx + 1, 0).getDate();
+  const day = Math.min(Math.max(1, Number(dueDay) || 1), maxD);
+  return year + '-' + String(monthIdx + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+}
+
+function rentalCurrentDueISO(r) {
+  const now = new Date();
+  return rentalDueISOForMonth(r.dueDay, now.getFullYear(), now.getMonth());
+}
+
+function isRentalPaidThisMonth(r) {
+  return Array.isArray(r.paidMonths) && r.paidMonths.includes(currentMonthKey());
+}
+
+function rentalSummary() {
+  const active = state.rentals.filter(r => r.active !== false);
+  let monthlyTotal = 0, collected = 0, pendingCount = 0;
+  for (const r of active) {
+    const amt = Number(r.amount) || 0;
+    monthlyTotal += amt;
+    if (isRentalPaidThisMonth(r)) collected += amt;
+    else pendingCount++;
+  }
+  return { count: active.length, monthlyTotal, collected, remaining: Math.max(0, monthlyTotal - collected), pendingCount };
+}
+
+function renderRentalsSection() {
+  const sum = rentalSummary();
+  const list = state.rentals;
+  const now = new Date();
+
+  return `
+    <section class="hero-rent">
+      <div class="hero-top">
+        <span style="opacity:.92;font-weight:700;">Aylık Kira Geliri (${fmtMonthYear(now)})</span>
+        <span class="hero-pill">${sum.count} mülk</span>
+      </div>
+      <div class="hero-amount">${fmtMoney(sum.monthlyTotal)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Tahsil Edilen</div><div class="hero-stat-val" style="color:#bbf7d0;">${fmtMoney(sum.collected)}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Bekleyen Kira</div><div class="hero-stat-val" style="color:${sum.remaining > 0 ? '#fde68a' : '#bbf7d0'};">${fmtMoney(sum.remaining)}</div></div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" onclick="openRentalModal()">+ Kira Geliri Ekle</button>
+      <button class="btn-primary full" style="background:#059669;" onclick="exportAllRentalsCalendar()">🔔 Kiraları iPhone'a Aktar</button>
+    </div>
+
+    <div class="col" style="gap:9px;">
+      <div class="row-between">
+        <h2 class="sec-title">Mülkler & Kira Günleri</h2>
+        ${list.length ? '<button class="btn-link" onclick="exportRentalsCsv()">CSV İndir</button>' : ''}
+      </div>
+      ${list.length ? list.map(r => {
+        const paid = isRentalPaidThisMonth(r);
+        const dueIso = rentalCurrentDueISO(r);
+        const diff = daysUntil(dueIso);
+        let statusHtml = `<span class="badge-pill" style="background:rgba(15,107,91,0.14);color:#0f6b5b;">Her ayın ${r.dueDay}'i</span>`;
+        if (paid) statusHtml = `<span class="badge-pill" style="background:rgba(22,163,74,0.16);color:#16a34a;">✓ Bu ay tahsil edildi</span>`;
+        else if (diff !== null && diff < 0) statusHtml = `<span class="badge-pill" style="background:rgba(220,38,38,0.16);color:#dc2626;">${Math.abs(diff)} gün gecikti!</span>`;
+        else if (diff === 0) statusHtml = `<span class="badge-pill" style="background:rgba(217,119,6,0.18);color:#b45309;">Bugün kira günü!</span>`;
+        else if (diff !== null && diff <= 3) statusHtml = `<span class="badge-pill" style="background:rgba(217,119,6,0.16);color:#b45309;">${diff} gün kaldı</span>`;
+
+        return `
+          <div class="card card-pad col" style="gap:9px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openRentalModal('${r.id}')">
+                <div class="tx-badge" style="background:rgba(5,150,105,0.14);color:#059669;font-size:18px;">🏠</div>
+                <div class="grow">
+                  <div class="bold truncate">${esc(r.propertyName)}</div>
+                  <div class="xs muted truncate">${r.tenantName ? esc(r.tenantName) + ' • ' : ''}Her ayın ${r.dueDay}'i • ${(accById(r.accountId)?.name) || 'Hesap'}</div>
+                </div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold green tabular">${fmtMoney(r.amount)}</div>
+                <div style="margin-top:2px;">${statusHtml}</div>
+              </div>
+            </div>
+            ${r.increaseMonth ? `<div class="xs muted">📈 Yıllık artış ayı: <strong>${MONTHS_TR[r.increaseMonth - 1]}</strong></div>` : ''}
+            <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+              <span class="muted">🔔 ${formatRemindSummary(r.remindDays)}</span>
+              <div class="row" style="gap:6px;">
+                <button class="chip" style="padding:4px 8px;" onclick="exportRentalCalendar('${r.id}')">🔔 Alarm</button>
+                ${paid
+                  ? `<button class="btn-danger-soft" style="padding:4px 9px;" onclick="undoRentalThisMonth('${r.id}')">Geri Al</button>`
+                  : `<button class="btn-primary" style="padding:5px 10px;font-size:12px;background:#16a34a;" onclick="collectRentalThisMonth('${r.id}')">✓ Tahsil Et</button>`}
+              </div>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz kira geliri eklenmedi</div>
+          <div class="xs muted" style="margin-top:4px;">Ev, dükkan veya kiracı bilgilerinizi ekleyin; her ay tahsilat gününden önce iPhone'unuzda otomatik hatırlatma çalsın.</div>
+        </div>`}
+    </div>`;
+}
+
+function openRentalModal(editId) {
+  const r = editId ? state.rentals.find(x => x.id === editId) : null;
+  showModal(`
+    <form onsubmit="submitRental(event,'${r ? r.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${r ? 'Kira Gelirini Düzenle' : 'Yeni Kira Geliri Ekle'}</h3>
+        <div class="row">
+          ${r ? `<button type="button" class="btn-danger-soft" onclick="deleteRental('${r.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div><label class="field-lbl">Mülk Adı</label><input id="rn-prop" required value="${esc(r ? r.propertyName : '')}" placeholder="Örn: Kadıköy 2+1 Daire, Dükkan" /></div>
+      <div><label class="field-lbl">Kiracı Adı (isteğe bağlı)</label><input id="rn-tenant" value="${esc(r ? r.tenantName : '')}" placeholder="Örn: Mehmet Bey" /></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Aylık Kira (${state.settings.currency})</label><input id="rn-amt" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="Örn: 25.000" style="font-size:17px;font-weight:800;" /></div>
+        <div><label class="field-lbl">Tahsilat Günü (1-31)</label><input id="rn-day" required type="number" min="1" max="31" value="${r ? r.dueDay : 5}" /></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Yatırılacak Hesap</label><select id="rn-acc">${state.accounts.map(a => `<option value="${a.id}" ${(r ? r.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+        <div>
+          <label class="field-lbl">Yıllık Artış Ayı (isteğe bağlı)</label>
+          <select id="rn-inc">
+            <option value="">Yok</option>
+            ${MONTHS_TR.map((m, i) => `<option value="${i + 1}" ${r && r.increaseMonth === (i + 1) ? 'selected' : ''}>${m}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      ${renderRemindDaysPicker('rn', r ? r.remindDays : defaultRemindDays())}
+      <div><label class="field-lbl">Not</label><input id="rn-note" value="${esc(r ? r.note : '')}" placeholder="İsteğe bağlı" /></div>
+      <button type="submit" class="btn-primary full" style="background:#059669;">Kira Gelirini Kaydet</button>
+    </form>`);
+}
+
+function submitRental(e, editId) {
+  e.preventDefault();
+  const propertyName = document.getElementById('rn-prop').value.trim();
+  const tenantName = document.getElementById('rn-tenant').value.trim();
+  const amount = parseAmount(document.getElementById('rn-amt').value);
+  const dueDay = Math.min(31, Math.max(1, parseInt(document.getElementById('rn-day').value || '1', 10) || 1));
+  const accountId = document.getElementById('rn-acc').value;
+  const incVal = parseInt(document.getElementById('rn-inc').value || '0', 10);
+  const increaseMonth = incVal >= 1 && incVal <= 12 ? incVal : null;
+  const remindDays = readRemindDaysPicker('rn');
+  const note = document.getElementById('rn-note').value.trim();
+  if (!propertyName || !amount || amount <= 0) return toast('Geçerli mülk adı ve kira tutarı girin.');
+
+  const prev = editId ? state.rentals.find(x => x.id === editId) : null;
+  const obj = {
+    id: editId || uid('rent'), propertyName, tenantName, amount, dueDay, accountId, increaseMonth,
+    paidMonths: prev && Array.isArray(prev.paidMonths) ? prev.paidMonths : [],
+    remindDays, active: true, note
+  };
+  if (editId) { const i = state.rentals.findIndex(x => x.id === editId); if (i >= 0) state.rentals[i] = obj; }
+  else state.rentals.unshift(obj);
+  saveState(); closeModal(); render(); toast('Kira geliri kaydedildi.');
+}
+
+function deleteRental(id) {
+  state.rentals = state.rentals.filter(x => x.id !== id);
+  saveState(); closeModal(); render(); toast('Kira kaydı silindi.');
+}
+
+function collectRentalThisMonth(id) {
+  const r = state.rentals.find(x => x.id === id); if (!r) return;
+  const key = currentMonthKey();
+  if (!Array.isArray(r.paidMonths)) r.paidMonths = [];
+  if (r.paidMonths.includes(key)) return toast('Bu ayın kirası zaten tahsil edildi.');
+  r.paidMonths.push(key);
+  const txId = uid('tx');
+  r.lastTxByMonth = r.lastTxByMonth || {};
+  r.lastTxByMonth[key] = txId;
+  state.transactions.unshift({
+    id: txId, type: 'income', amount: r.amount, accountId: r.accountId || state.accounts[0]?.id,
+    toAccountId: null, categoryId: 'c_rent_in',
+    title: 'Kira Geliri: ' + r.propertyName,
+    note: r.tenantName ? ('Kiracı: ' + r.tenantName) : '',
+    date: todayISO()
+  });
+  saveState(); render(); toast('Kira kasaya gelir olarak işlendi!');
+}
+
+function undoRentalThisMonth(id) {
+  const r = state.rentals.find(x => x.id === id); if (!r) return;
+  const key = currentMonthKey();
+  r.paidMonths = (r.paidMonths || []).filter(m => m !== key);
+  if (r.lastTxByMonth && r.lastTxByMonth[key]) {
+    const txId = r.lastTxByMonth[key];
+    state.transactions = state.transactions.filter(t => t.id !== txId);
+    delete r.lastTxByMonth[key];
+  }
+  saveState(); render(); toast('Bu ayın kira tahsilatı geri alındı.');
+}
+
+// ============================================================================
+// 3. GELİŞMİŞ ÖDEME, FATURA & KREDİ TAKSİTİ EKRANI
+// ============================================================================
+function renderPaymentsSection() {
+  const active = state.recurring.filter(r => r.active);
+  const done = state.recurring.filter(r => !r.active);
+  const monthlyOut = active.filter(r => r.type === 'expense' && r.frequency === 'monthly').reduce((s, r) => s + r.amount, 0);
+
+  return `
+    <div class="grid-2">
+      <div class="card card-pad"><div class="xs muted">Aktif Planlı Ödeme / Kredi</div><div class="extrabold tabular" style="font-size:16px;margin-top:4px;">${active.length} kayıt</div></div>
+      <div class="card card-pad"><div class="xs muted">Aylık Sabit Çıkış</div><div class="extrabold red tabular" style="font-size:16px;margin-top:4px;">${fmtMoney(monthlyOut)}</div></div>
+    </div>
+
+    <div class="grid-2">
+      <button class="btn-primary full" onclick="openRecurringFormModal()">+ Ödeme / Kredi Ekle</button>
+      <button class="btn-primary full" style="background:#2563eb;" onclick="exportAllRecurringCalendar()">🔔 Tümünü iPhone'a Aktar</button>
+    </div>
+
+    <div class="col" style="gap:9px;">
+      ${active.length ? active.map(r => {
+        const k = RECURRING_KINDS[r.kind || 'bill'] || RECURRING_KINDS.other;
+        const diff = daysUntil(r.nextDueDate);
+        const hasInst = Number(r.totalInstallments) > 0;
+        const paidInst = Number(r.paidInstallments) || 0;
+        const remInst = hasInst ? Math.max(0, r.totalInstallments - paidInst) : 0;
+        const instPct = hasInst ? Math.min(100, Math.round((paidInst / r.totalInstallments) * 100)) : 0;
+
+        let dueBadge = `<span class="xs muted">Sonraki: ${fmtDateShort(r.nextDueDate)}</span>`;
+        if (diff !== null && diff < 0) dueBadge = `<span class="xs red bold">${Math.abs(diff)} gün gecikti! (${fmtDateShort(r.nextDueDate)})</span>`;
+        else if (diff === 0) dueBadge = `<span class="xs amber bold">Bugün ödeme günü!</span>`;
+        else if (diff !== null && diff <= 3) dueBadge = `<span class="xs amber bold">${diff} gün kaldı (${fmtDateShort(r.nextDueDate)})</span>`;
+
+        return `
+          <div class="card card-pad col" style="gap:9px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openRecurringFormModal('${r.id}')">
+                <div class="tx-badge" style="background:${k.color}20;color:${k.color};font-size:17px;">${k.icon}</div>
+                <div class="grow">
+                  <div class="bold truncate">${esc(r.title)}</div>
+                  <div class="xs muted">${k.label} • ${FREQ_LABELS[r.frequency]} • ${(accById(r.accountId)?.name) || 'Hesap'}${r.autoPost ? ' • Otomatik' : ''}</div>
+                </div>
+              </button>
+              <div class="extrabold tabular ${r.type === 'income' ? 'green' : 'red'}">${fmtMoney(r.type === 'income' ? r.amount : -r.amount, { showPlus: r.type === 'income' })}</div>
+            </div>
+
+            ${hasInst ? `
+              <div class="col" style="gap:4px;">
+                <div class="row-between xs"><span class="muted">Kredi / Taksit İlerlemesi</span><span class="bold">${paidInst} / ${r.totalInstallments} (${remInst} kaldı)</span></div>
+                <div class="progress"><div class="progress-fill" style="width:${instPct}%;background:${k.color};"></div></div>
+              </div>` : ''}
+
+            <div class="row-between xs">
+              <div>${dueBadge}<div class="muted" style="font-size:11px;margin-top:2px;">🔔 ${formatRemindSummary(r.remindDays)}</div></div>
+              <div class="row" style="gap:5px;">
+                <button class="chip" style="padding:4px 8px;" onclick="exportRecurringCalendar('${r.id}')">🔔</button>
+                <button class="chip" onclick="skipRecurring('${r.id}')">Atla</button>
+                <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="executeRecurring('${r.id}')">İşle</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz planlı ödeme veya kredi taksiti yok</div>
+          <div class="xs muted" style="margin-top:4px;">Elektrik/su faturası, aidat, banka kredisi taksiti, sigorta veya aboneliklerinizi ekleyip 3 gün kala ve tam gününde bildirim alabilirsiniz.</div>
+        </div>`}
+    </div>
+
+    ${done.length ? `
+      <div class="col" style="gap:8px;">
+        <h2 class="sec-title muted">Tamamlanan Kredi / Ödemeler (${done.length})</h2>
+        <div class="card divide">
+          ${done.map(r => `<button class="list-btn" onclick="openRecurringFormModal('${r.id}')"><div><div class="bold">${esc(r.title)}</div><div class="xs muted">✓ Tüm taksitler tamamlandı</div></div><span class="xs green bold">${fmtMoney(r.amount)}</span></button>`).join('')}
+        </div>
+      </div>` : ''}`;
+}
+
+// ============================================================================
+// 4. ALTIN & DÖVİZ HEDEF FİYAT ALARMLARI
+// ============================================================================
+function getAlertAssetLabel(al) {
+  if (al.assetKind === 'fx') {
+    const info = fxInfo(al.assetKey);
+    return info.flag + ' 1 ' + info.code;
+  }
+  return '🪙 ' + goldTypeById(al.assetKey).shortLabel;
+}
+
+function getAlertCurrentPrice(al) {
+  return al.assetKind === 'fx' ? fxRate(al.assetKey) : goldUnitPrice(al.assetKey);
+}
+
+function evaluatePriceAlerts(opts) {
+  opts = opts || {};
+  const hit = [];
+  let changed = false;
+  for (const al of state.priceAlerts) {
+    if (!al.active) continue;
+    const cur = getAlertCurrentPrice(al);
+    if (!cur || cur <= 0) continue;
+    const matched = al.condition === 'lte' ? (cur <= al.targetPrice) : (cur >= al.targetPrice);
+    if (matched) {
+      if (!al.triggeredAt) { al.triggeredAt = todayISO(); changed = true; }
+      hit.push({ alert: al, current: cur });
+    } else if (al.triggeredAt) {
+      al.triggeredAt = null; changed = true;
+    }
+  }
+  if (changed) saveState();
+  if (hit.length && opts.notify) {
+    const first = hit[0];
+    const msg = `🎯 Fiyat Alarmı: ${getAlertAssetLabel(first.alert)} şu an ${fmtMoney(first.current, { forceShow: true })} (Hedef: ${first.alert.condition === 'lte' ? '≤' : '≥'} ${fmtMoney(first.alert.targetPrice, { forceShow: true })})`;
+    toast(msg);
+  }
+  return hit;
+}
+
+function renderPriceAlertsSection() {
+  const hits = evaluatePriceAlerts();
+  const list = state.priceAlerts;
+
+  return `
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#b47312;" onclick="openPriceAlertModal()">+ Fiyat Alarmı Kur</button>
+      <button class="btn-primary full" onclick="fetchLiveGoldAndFx()">↻ Kurları Kontrol Et</button>
+    </div>
+
+    ${hits.length ? `
+      <div class="alert-box alert-amber col">
+        <div class="xs extrabold amber">🎯 Hedefine Ulaşan Alarmlar (${hits.length})</div>
+        ${hits.map(h => `
+          <div class="row-between xs">
+            <span class="bold">${getAlertAssetLabel(h.alert)}: ${fmtMoney(h.current, { forceShow: true })} (Hedef ${h.alert.condition === 'lte' ? '≤' : '≥'} ${fmtMoney(h.alert.targetPrice, { forceShow: true })})</span>
+            <button class="chip" style="padding:3px 8px;" onclick="mutePriceAlert('${h.alert.id}')">Sustur</button>
+          </div>`).join('')}
+      </div>` : ''}
+
+    <div class="col" style="gap:9px;">
+      ${list.length ? list.map(al => {
+        const cur = getAlertCurrentPrice(al);
+        const isHit = al.active && cur > 0 && (al.condition === 'lte' ? cur <= al.targetPrice : cur >= al.targetPrice);
+        return `
+          <div class="card card-pad col" style="gap:8px;${isHit ? 'border-color:#d97706;' : ''}">
+            <div class="row-between">
+              <button class="grow" style="text-align:left;" onclick="openPriceAlertModal('${al.id}')">
+                <div class="bold">${getAlertAssetLabel(al)} ${al.condition === 'lte' ? '≤ (Altına Düşünce)' : '≥ (Üstüne Çıkınca)'}</div>
+                <div class="xs muted">Güncel: ${cur > 0 ? fmtMoney(cur, { forceShow: true }) : 'Fiyat çekilmedi'}${al.note ? ' • ' + esc(al.note) : ''}</div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular ${isHit ? 'amber' : ''}">${fmtMoney(al.targetPrice, { forceShow: true })}</div>
+                <div class="xs ${isHit ? 'amber bold' : (al.active ? 'green' : 'muted')}">${isHit ? '🎯 Hedef Tuttu!' : (al.active ? 'Aktif' : 'Susturuldu')}</div>
+              </div>
+            </div>
+            <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:7px;">
+              <span class="muted">Fiyat güncellemesinde otomatik kontrol edilir</span>
+              <div class="row" style="gap:6px;">
+                <button class="chip" onclick="togglePriceAlert('${al.id}')">${al.active ? 'Sustur' : 'Aktifleştir'}</button>
+                <button class="btn-danger-soft" onclick="deletePriceAlert('${al.id}')">Sil</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz hedef fiyat alarmı yok</div>
+          <div class="xs muted" style="margin-top:4px;">Örn: "24A Gram Altın 4.200 ₺ altına düşerse" veya "USD 38 ₺ üstüne çıkarsa" şeklinde alarmlar kurun; kurları her güncellediğinizde anında uyarsın.</div>
+        </div>`}
+    </div>`;
+}
+
+function syncPriceAlertAssets() {
+  const kindEl = document.getElementById('pa-kind');
+  const keyEl = document.getElementById('pa-key');
+  if (!kindEl || !keyEl) return;
+  if (kindEl.value === 'fx') {
+    keyEl.innerHTML = FX_CURRENCIES.map(c => `<option value="${c.code}">${c.flag} ${c.label}</option>`).join('');
+  } else {
+    keyEl.innerHTML = GOLD_TYPES.map(t => `<option value="${t.id}">🪙 ${t.label}</option>`).join('');
+  }
+}
+
+function openPriceAlertModal(editId, defaultKind) {
+  const al = editId ? state.priceAlerts.find(x => x.id === editId) : null;
+  const kind = al ? al.assetKind : (defaultKind || 'gold');
+  const opts = kind === 'fx'
+    ? FX_CURRENCIES.map(c => `<option value="${c.code}" ${(al && al.assetKey === c.code) ? 'selected' : ''}>${c.flag} ${c.label}</option>`).join('')
+    : GOLD_TYPES.map(t => `<option value="${t.id}" ${(al && al.assetKey === t.id) ? 'selected' : ''}>🪙 ${t.label}</option>`).join('');
+
+  showModal(`
+    <form onsubmit="submitPriceAlert(event,'${al ? al.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${al ? 'Fiyat Alarmını Düzenle' : 'Yeni Altın / Döviz Fiyat Alarmı'}</h3>
+        <div class="row">
+          ${al ? `<button type="button" class="btn-danger-soft" onclick="deletePriceAlert('${al.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Varlık Grubu</label>
+          <select id="pa-kind" onchange="syncPriceAlertAssets()">
+            <option value="gold" ${kind === 'gold' ? 'selected' : ''}>🪙 Altın & Gümüş</option>
+            <option value="fx" ${kind === 'fx' ? 'selected' : ''}>💱 Döviz</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Tür</label>
+          <select id="pa-key">${opts}</select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Koşul</label>
+          <select id="pa-cond">
+            <option value="lte" ${(!al || al.condition === 'lte') ? 'selected' : ''}>Altına düşünce (≤)</option>
+            <option value="gte" ${al && al.condition === 'gte' ? 'selected' : ''}>Üstüne çıkınca (≥)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Hedef Fiyat (${state.settings.currency})</label>
+          <input id="pa-target" required type="text" inputmode="decimal" value="${al ? String(al.targetPrice).replace('.', ',') : ''}" placeholder="Örn: 4.200" style="font-size:17px;font-weight:800;" />
+        </div>
+      </div>
+      <div><label class="field-lbl">Not (isteğe bağlı)</label><input id="pa-note" value="${esc(al ? al.note : '')}" placeholder="Örn: Alım fırsatı" /></div>
+      <button type="submit" class="btn-primary full" style="background:#b47312;">Alarmı Kaydet</button>
+    </form>`);
+}
+
+function submitPriceAlert(e, editId) {
+  e.preventDefault();
+  const assetKind = document.getElementById('pa-kind').value;
+  const assetKey = document.getElementById('pa-key').value;
+  const condition = document.getElementById('pa-cond').value;
+  const targetPrice = parseAmount(document.getElementById('pa-target').value);
+  const note = document.getElementById('pa-note').value.trim();
+  if (!targetPrice || targetPrice <= 0) return toast('Geçerli hedef fiyat girin.');
+  const obj = { id: editId || uid('pa'), assetKind, assetKey, condition, targetPrice, active: true, triggeredAt: null, note };
+  if (editId) { const i = state.priceAlerts.findIndex(x => x.id === editId); if (i >= 0) state.priceAlerts[i] = obj; }
+  else state.priceAlerts.unshift(obj);
+  evaluatePriceAlerts({ notify: true });
+  saveState(); closeModal(); render(); toast('Fiyat alarmı kaydedildi.');
+}
+
+function togglePriceAlert(id) {
+  const al = state.priceAlerts.find(x => x.id === id); if (!al) return;
+  al.active = !al.active;
+  if (!al.active) al.triggeredAt = null;
+  saveState(); render(); toast(al.active ? 'Alarm aktifleştirildi.' : 'Alarm susturuldu.');
+}
+
+function mutePriceAlert(id) {
+  const al = state.priceAlerts.find(x => x.id === id); if (!al) return;
+  al.active = false; al.triggeredAt = null;
+  saveState(); render(); toast('Alarm susturuldu.');
+}
+
+function deletePriceAlert(id) {
+  state.priceAlerts = state.priceAlerts.filter(x => x.id !== id);
+  saveState(); closeModal(); render(); toast('Fiyat alarmı silindi.');
+}
+
+// ============================================================================
+// 5. PLANLAMA & HATIRLATMALAR EKRANI (Kiralar + Ödeme/Kredi + Fiyat Alarmları)
+// ============================================================================
+function renderPlanScreen() {
+  const sub = ui.planSubTab || 'rentals';
+  return `
+    <div class="seg">
+      <button class="${sub === 'rentals' ? 'active' : 'muted'}" onclick="ui.planSubTab='rentals';render()">🏠 Kiralar</button>
+      <button class="${sub === 'payments' ? 'active' : 'muted'}" onclick="ui.planSubTab='payments';render()">📅 Ödeme/Kredi</button>
+      <button class="${sub === 'alerts' ? 'active' : 'muted'}" onclick="ui.planSubTab='alerts';render()">🎯 Alarmlar</button>
+    </div>
+    ${sub === 'rentals' ? renderRentalsSection() : sub === 'payments' ? renderPaymentsSection() : renderPriceAlertsSection()}`;
+}
+
+// ============================================================================
+// 6. ÇOKLU ALARMLI ÇEVRİMDIŞI iOS .ics TAKVİM MOTORU & CSV DIŞA AKTARIM
+// ============================================================================
+function buildIcsEventsForDeposit(dep) {
+  const m = depositMetrics(dep);
+  return {
+    date: m.maturityDate,
+    title: `🏦 Vade Sonu: ${dep.bankName} (${fmtMoney(m.maturityTotal, { forceShow: true })})`,
+    description: `Ana Para: ${fmtMoney(m.principal, { forceShow: true })} | Net Faiz (%${m.annualRate}, ${m.termDays} gün): ${fmtMoney(m.netInterest, { forceShow: true, showPlus: true })} | Toplam: ${fmtMoney(m.maturityTotal, { forceShow: true })}${dep.note ? ' | Not: ' + dep.note : ''}`,
+    remindDays: normalizeRemindDays(dep.remindDays)
+  };
+}
+
+function buildIcsEventsForRental(r) {
+  const due = rentalCurrentDueISO(r);
+  const startDue = isRentalPaidThisMonth(r) ? addMonthsISO(due, 1) : due;
+  return {
+    date: startDue,
+    title: `🏠 Kira Geliri: ${r.propertyName} (${fmtMoney(r.amount, { forceShow: true })})`,
+    description: `${r.tenantName ? 'Kiracı: ' + r.tenantName + ' | ' : ''}Aylık Kira: ${fmtMoney(r.amount, { forceShow: true })}${r.note ? ' | Not: ' + r.note : ''}`,
+    rrule: 'FREQ=MONTHLY',
+    remindDays: normalizeRemindDays(r.remindDays)
+  };
+}
+
+function buildIcsEventsForRecurring(r) {
+  const k = RECURRING_KINDS[r.kind || 'bill'] || RECURRING_KINDS.other;
+  const freq = r.frequency === 'weekly' ? 'WEEKLY' : r.frequency === 'yearly' ? 'YEARLY' : 'MONTHLY';
+  const remInst = Number(r.totalInstallments) > 0 ? Math.max(1, r.totalInstallments - (Number(r.paidInstallments) || 0)) : 0;
+  const rrule = 'FREQ=' + freq + (remInst > 0 ? ';COUNT=' + remInst : '');
+  return {
+    date: r.nextDueDate,
+    title: `${k.icon} ${k.label}: ${r.title} (${fmtMoney(r.amount, { forceShow: true })})`,
+    description: `${r.type === 'income' ? 'Sabit Gelir' : 'Planlı Ödeme'}${remInst > 0 ? ' | Kalan Taksit: ' + remInst : ''}${r.note ? ' | Not: ' + r.note : ''}`,
+    rrule,
+    remindDays: normalizeRemindDays(r.remindDays)
+  };
+}
+
+function exportDepositCalendar(depId) {
+  const dep = state.deposits.find(x => x.id === depId);
+  if (!dep) return;
+  downloadIcs('kasa_vadeli_' + dep.maturityDate + '.ics', [buildIcsEventsForDeposit(dep)]);
+}
+
+function exportAllDepositsCalendar() {
+  const evs = state.deposits.filter(d => d.status !== 'closed').map(buildIcsEventsForDeposit);
+  downloadIcs('kasa_vadeli_mevduatlar.ics', evs);
+}
+
+function exportRentalCalendar(rentId) {
+  const r = state.rentals.find(x => x.id === rentId);
+  if (!r) return;
+  downloadIcs('kasa_kira_' + r.dueDay + '.ics', [buildIcsEventsForRental(r)]);
+}
+
+function exportAllRentalsCalendar() {
+  const evs = state.rentals.filter(r => r.active !== false).map(buildIcsEventsForRental);
+  downloadIcs('kasa_kira_gelirleri.ics', evs);
+}
+
+function exportAllRecurringCalendar() {
+  const evs = state.recurring.filter(r => r.active).map(buildIcsEventsForRecurring);
+  downloadIcs('kasa_odeme_ve_krediler.ics', evs);
+}
+
+function exportDepositsCsv() {
+  const lines = ['\uFEFFBanka;Başlık;Ana Para;Faiz %;Vade Gün;Stopaj %;Net Faiz;Vade Toplamı;Başlangıç;Vade Bitiş;Durum;Not'];
+  for (const dep of state.deposits) {
+    const m = depositMetrics(dep);
+    lines.push([
+      csvEsc(dep.bankName), csvEsc(dep.title || ''), m.principal.toFixed(2).replace('.', ','),
+      String(m.annualRate).replace('.', ','), m.termDays, String(m.taxRate).replace('.', ','),
+      m.netInterest.toFixed(2).replace('.', ','), m.maturityTotal.toFixed(2).replace('.', ','),
+      dep.startDate || '', m.maturityDate || '', dep.status === 'closed' ? 'Kapandı' : 'Aktif', csvEsc(dep.note || '')
+    ].join(';'));
+  }
+  downloadBlob('kasa_vadeli_mevduat_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Vadeli mevduatlar CSV olarak indirildi.');
+}
+
+function exportRentalsCsv() {
+  const lines = ['\uFEFFMülk;Kiracı;Aylık Kira;Tahsilat Günü;Hesap;Artış Ayı;Bu Ay Durum;Not'];
+  for (const r of state.rentals) {
+    lines.push([
+      csvEsc(r.propertyName), csvEsc(r.tenantName || ''), Number(r.amount || 0).toFixed(2).replace('.', ','),
+      r.dueDay, csvEsc(accById(r.accountId)?.name || ''), r.increaseMonth ? MONTHS_TR[r.increaseMonth - 1] : '',
+      isRentalPaidThisMonth(r) ? 'Tahsil Edildi' : 'Bekliyor', csvEsc(r.note || '')
+    ].join(';'));
+  }
+  downloadBlob('kasa_kira_gelirleri_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Kira gelirleri CSV olarak indirildi.');
+}
+
+// Boot app once both app.js and modules.js have loaded
+if (typeof bootApp === 'function') bootApp();

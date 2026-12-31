@@ -1,9 +1,10 @@
-const CACHE_NAME = 'kasa-defterim-pwa-v4';
+const CACHE_NAME = 'kasa-defterim-pwa-v5';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './modules.js',
   './manifest.webmanifest',
   './icon-180.png',
   './icon-192.png',
