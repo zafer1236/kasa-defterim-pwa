@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v4.4';
+const APP_VERSION = 'v4.5';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -166,7 +166,9 @@ let ui = {
   queryType: 'all',
   queryCatId: 'all',
   queryAccId: 'all',
-  queryKeyword: ''
+  queryKeyword: '',
+  calMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  calSelectedDay: ''
 };
 
 function saveState() {
@@ -191,13 +193,53 @@ function trLower(s) {
   const str = String(s == null ? '' : s);
   try { return str.toLocaleLowerCase('tr-TR'); } catch (e) { return str.toLowerCase(); }
 }
-function parseAmount(v) {
-  let s = String(v == null ? '' : v).trim().replace(/\s/g, '');
+function parseSingleNumber(raw) {
+  let s = String(raw == null ? '' : raw).trim().replace(/\s/g, '');
   if (!s) return NaN;
   if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
   else if (s.includes(',')) s = s.replace(',', '.');
   else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   return Number(s);
+}
+function parseAmount(v) {
+  let s = String(v == null ? '' : v).trim().replace(/\s/g, '').replace(/×/g, '*').replace(/÷/g, '/');
+  if (!s) return NaN;
+  // Plain single signed number (fast path)
+  if (/^[+-]?[\d.,]+$/.test(s)) return parseSingleNumber(s);
+  // Safe basic arithmetic expression (+ - * /) without eval
+  if (!/^[+-]?[\d.,]+(?:[+\-*/][+-]?[\d.,]+)+$/.test(s)) return NaN;
+  const nums = [], ops = [];
+  let i = 0;
+  while (i < s.length) {
+    let tok = '';
+    if ((s[i] === '+' || s[i] === '-') && (i === 0 || '+-*/'.includes(s[i - 1]))) {
+      tok += s[i++];
+    }
+    while (i < s.length && /[\d.,]/.test(s[i])) tok += s[i++];
+    const n = parseSingleNumber(tok);
+    if (!Number.isFinite(n)) return NaN;
+    nums.push(n);
+    if (i < s.length) {
+      const op = s[i++];
+      if (!'+-*/'.includes(op)) return NaN;
+      ops.push(op);
+    }
+  }
+  if (nums.length !== ops.length + 1) return NaN;
+  // Pass 1: * and /
+  const nums2 = [nums[0]], ops2 = [];
+  for (let k = 0; k < ops.length; k++) {
+    const op = ops[k], rhs = nums[k + 1];
+    if (op === '*') nums2[nums2.length - 1] *= rhs;
+    else if (op === '/') { if (rhs === 0) return NaN; nums2[nums2.length - 1] /= rhs; }
+    else { ops2.push(op); nums2.push(rhs); }
+  }
+  // Pass 2: + and -
+  let res = nums2[0];
+  for (let k = 0; k < ops2.length; k++) {
+    res = ops2[k] === '+' ? (res + nums2[k + 1]) : (res - nums2[k + 1]);
+  }
+  return Number.isFinite(res) ? Math.round(res * 100) / 100 : NaN;
 }
 function backupDaysAgo() {
   if (!state.settings.lastBackupAt) return null;
@@ -1110,9 +1152,10 @@ function renderTransactions() {
       </div>
       <div id="tx-summary-bar" style="border-top:1px solid var(--card-bd);padding-top:10px;">${buildTxSummaryHtml()}</div>
     </div>
-    <div class="row" style="gap:8px;">
+    <div class="row" style="gap:6px;">
       <input class="grow" type="search" value="${esc(ui.txSearch)}" oninput="onTxSearchInput(this.value)" placeholder="${ui.txAllTime ? 'Tüm geçmişte ara (örn: benzin, faiz)...' : 'Bu ayda ara (örn: benzin, market)...'}" />
-      <button class="chip active" style="padding:9px 11px;white-space:nowrap;" onclick="openAnalyticsQueryModal({keyword:ui.txSearch,catId:ui.txCategoryFilter,type:ui.txTypeFilter,accId:ui.txAccountFilter})" title="Tarih aralıklı detaylı rapor">🔍 Rapor</button>
+      <button class="chip" style="padding:9px 9px;white-space:nowrap;" onclick="openFinanceCalendarModal()" title="Aylık Finans Takvimi">📅</button>
+      <button class="chip active" style="padding:9px 10px;white-space:nowrap;" onclick="openAnalyticsQueryModal({keyword:ui.txSearch,catId:ui.txCategoryFilter,type:ui.txTypeFilter,accId:ui.txAccountFilter})" title="Tarih aralıklı detaylı rapor">🔍 Rapor</button>
     </div>
     <select onchange="ui.txCategoryFilter=this.value;render()">
       <option value="all" ${ui.txCategoryFilter === 'all' ? 'selected' : ''}>Tüm Kategoriler</option>
@@ -1492,11 +1535,14 @@ function renderReports() {
   return `
     <div class="row-between">
       <span class="xs muted bold">Finansal Özet & Analiz</span>
-      <div class="row" style="gap:6px;">
-        <button class="chip active-blue" onclick="openAnalyticsQueryModal()">🔍 Özel Sorgu</button>
+      <div class="row" style="gap:5px;">
+        <button class="chip" onclick="openFinanceCalendarModal()">📅 Takvim</button>
+        <button class="chip active-blue" onclick="openAnalyticsQueryModal()">🔍 Sorgu</button>
         <button class="chip active" onclick="exportPrintableReport()">📄 PDF</button>
       </div>
     </div>
+
+    ${typeof renderFinancialHealthCard === 'function' ? renderFinancialHealthCard() : ''}
 
     <!-- Custom Category, Keyword & Interest Analytics Quick Hub -->
     <div class="card card-pad col" style="gap:9px;border-color:rgba(37,99,235,0.28);">
@@ -1737,9 +1783,81 @@ function renderSettings() {
 function showModal(html) { document.getElementById('modal-panel').innerHTML = html; document.getElementById('modal-root').classList.add('open'); }
 function closeModal() { document.getElementById('modal-root').classList.remove('open'); }
 
-// ---- Transaction Modal (with Installments / Taksit!) ----
+// ---- Transaction Modal (with Installments, Auto-Category, Inline Math & Duplicate!) ----
+let _txCatTouchedManually = false;
+const AUTO_CAT_KEYWORDS = {
+  expense: [
+    ['c_transport', ['benzin','mazot','motorin','lpg','akaryakıt','yakıt','opet','shell','petrol ofisi','bp','total','hgs','ogs','otopark','köprü','otoyol','taksi','uber','martı','otobüs','metro','uçak','bilet','servis','bakım','lastik','sanayi']],
+    ['c_market', ['migros','bim','a101','şok','carrefour','macro','file','market','bakkal','manav','kasap','fırın','ekmek','süt','yumurta','pazar','gıda']],
+    ['c_bills', ['elektrik','su fatura','doğalgaz','igdaş','bedaş','ayedaş','iski','aidat','apartman','site','fatura','vergi','mtv','sigorta','kasko','trafik']],
+    ['c_rent', ['kira','ev kirası','dükkan kirası']],
+    ['c_food', ['kahve','starbucks','restoran','lokanta','kafe','cafe','kebap','pizza','burger','yemek','yemeksepeti','getir','trendyol yemek','döner','pastane']],
+    ['c_health', ['eczane','ilaç','hastane','doktor','diş','klinik','muayene','sağlık','gözlük','optik']],
+    ['c_clothing', ['giyim','kıyafet','ayakkabı','zara','lcw','mavi','defacto','koton','boyner','nike','adidas','pantolon','mont']],
+    ['c_phone', ['turkcell','vodafone','türk telekom','superonline','turknet','internet','telefon','gsm','mobil','netflix','spotify','youtube','icloud','abonelik']],
+    ['c_debt_pay', ['kredi','taksit','borç','ekstre']]
+  ],
+  income: [
+    ['c_interest_in', ['faiz','mevduat','vadeli','nemalandırma']],
+    ['c_rent_in', ['kira','kiracı']],
+    ['c_salary', ['maaş','avans','prim','ikramiye','ücret']],
+    ['c_trade', ['satış','ticaret','tahsil','komisyon','fatura bedeli']],
+    ['c_collect', ['alacak','iade','geri ödeme']]
+  ]
+};
+function suggestCategoryForTitle(title, type) {
+  if (type === 'transfer') return null;
+  const q = trLower((title || '').trim());
+  if (q.length < 2) return null;
+  const validIds = new Set(state.categories.filter(c => c.type === type).map(c => c.id));
+  // 1. Check user's own past transactions first
+  for (const prev of state.transactions) {
+    if (prev.type !== type || !prev.categoryId || !validIds.has(prev.categoryId)) continue;
+    const pt = trLower(prev.title || '');
+    if (pt && (pt === q || (q.length >= 3 && pt.includes(q)) || (pt.length >= 3 && q.includes(pt)))) {
+      return prev.categoryId;
+    }
+  }
+  // 2. Fallback to Turkish keyword dictionary
+  const rules = AUTO_CAT_KEYWORDS[type] || [];
+  for (const [cid, words] of rules) {
+    if (!validIds.has(cid)) continue;
+    if (words.some(w => q.includes(w))) return cid;
+  }
+  return null;
+}
+function onTxTitleInput(val) {
+  if (_txCatTouchedManually) return;
+  const typeEl = document.getElementById('tx-type');
+  const catEl = document.getElementById('tx-cat');
+  if (!typeEl || !catEl) return;
+  const suggested = suggestCategoryForTitle(val, typeEl.value);
+  if (suggested && catEl.value !== suggested) {
+    catEl.value = suggested;
+    const hint = document.getElementById('tx-cat-hint');
+    if (hint) hint.textContent = '✨ Otomatik seçildi';
+  }
+}
+function onTxAmountInput(val) {
+  const prevEl = document.getElementById('tx-math-preview');
+  if (!prevEl) return;
+  const s = String(val || '').trim();
+  const hasOp = /[+\-*/×÷]/.test(s.slice(1));
+  if (!hasOp) { prevEl.textContent = ''; return; }
+  const res = parseAmount(s);
+  prevEl.textContent = Number.isFinite(res) ? ('= ' + fmtMoney(res, { forceShow: true })) : 'Geçersiz işlem';
+}
+function duplicateTx(id) {
+  const tx = state.transactions.find(t => t.id === id);
+  if (!tx) return;
+  const copy = Object.assign({}, tx, { id: uid('tx'), date: todayISO() });
+  state.transactions.unshift(copy);
+  saveState(); closeModal(); render();
+  toast(`"${tx.title}" bugüne kopyalandı.`);
+}
 function openTxModal(defaultType, editId) {
   const tx = editId ? state.transactions.find(t => t.id === editId) : null;
+  _txCatTouchedManually = !!tx;
   renderTxModalContent(tx ? tx.type : (defaultType || 'expense'), tx);
 }
 function renderTxModalContent(type, tx) {
@@ -1754,6 +1872,7 @@ function renderTxModalContent(type, tx) {
       <div class="row-between">
         <h3 style="margin:0;font-size:16px;font-weight:800;">${tx ? 'İşlemi Düzenle' : 'Yeni İşlem'}</h3>
         <div class="row" style="gap:6px;">
+          ${tx ? `<button type="button" class="chip" style="padding:5px 8px;font-size:11.5px;" onclick="duplicateTx('${tx.id}')" title="Bugüne Kopyala">📋 Kopyala</button>` : ''}
           ${tx ? `<button type="button" class="btn-danger-soft" onclick="deleteTx('${tx.id}')">Sil</button>` : ''}
           <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
         </div>
@@ -1761,15 +1880,18 @@ function renderTxModalContent(type, tx) {
       <input type="hidden" id="tx-type" value="${type}" />
       <div class="seg">
         ${[['expense','Gider'],['income','Gelir'],['transfer','Transfer']].map(([k, l]) =>
-          `<button type="button" class="${type === k ? 'active' : ''}" onclick="renderTxModalContent('${k}',${txLookup})">${l}</button>`
+          `<button type="button" class="${type === k ? 'active' : ''}" onclick="_txCatTouchedManually=false;renderTxModalContent('${k}',${txLookup})">${l}</button>`
         ).join('')}
       </div>
-      <div><label class="field-lbl">Toplam Tutar (${state.settings.currency})</label><input id="tx-amount" type="text" inputmode="decimal" required value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00" style="font-size:20px;font-weight:800;" /></div>
-      <div><label class="field-lbl">Açıklama / Başlık</label><input id="tx-title" type="text" value="${esc(tx ? tx.title : '')}" placeholder="Örn: Market alışverişi, Telefon taksidi" /></div>
+      <div>
+        <div class="row-between"><label class="field-lbl" style="margin:0;">Toplam Tutar (${state.settings.currency})</label><span id="tx-math-preview" class="xs extrabold green tabular"></span></div>
+        <input id="tx-amount" type="text" inputmode="text" required oninput="onTxAmountInput(this.value)" value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00 veya 450+320" style="font-size:20px;font-weight:800;margin-top:5px;" />
+      </div>
+      <div><label class="field-lbl">Açıklama / Başlık</label><input id="tx-title" type="text" oninput="onTxTitleInput(this.value)" value="${esc(tx ? tx.title : '')}" placeholder="Örn: Opet benzin, Migros, Elektrik faturası" /></div>
       <div><label class="field-lbl">${type === 'transfer' ? 'Gönderen Hesap' : 'Hesap / Kasa'}</label><select id="tx-acc">${accOpts}</select></div>
       ${type === 'transfer'
         ? `<div><label class="field-lbl">Alan Hesap</label><select id="tx-to-acc">${toAccOpts}</select></div>`
-        : `<div><label class="field-lbl">Kategori</label><select id="tx-cat">${catOpts}</select></div>`}
+        : `<div><div class="row-between"><label class="field-lbl" style="margin:0;">Kategori</label><span id="tx-cat-hint" class="xs indigo bold"></span></div><select id="tx-cat" style="margin-top:5px;" onchange="_txCatTouchedManually=true">${catOpts}</select></div>`}
       ${(!tx && type === 'expense') ? `
         <div>
           <label class="field-lbl">Taksit Sayısı (isteğe bağlı — gelecek aylara otomatik böler)</label>
@@ -2181,7 +2303,10 @@ function submitBudget(e, editId) {
   else state.budgets.push({ id: uid('bud'), categoryId, limit, warnPercent });
   saveState(); closeModal(); render(); toast('Bütçe limiti kaydedildi.');
 }
-function deleteBudget(id) { state.budgets = state.budgets.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Bütçe limiti silindi.'); }
+function deleteBudget(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Bütçe Limitini Sil', 'Bu aylık bütçe limiti kalıcı olarak silinecek. Emin misiniz?', () => deleteBudget(id, true));
+  state.budgets = state.budgets.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Bütçe limiti silindi.');
+}
 
 // ---- Category Manager Modal ----
 function openCategoryManagerModal() {
@@ -2218,7 +2343,8 @@ function submitNewCategory(e) {
   state.categories.push({ id: uid('cat'), name, type, color, isDefault: false });
   saveState(); openCategoryManagerModal(); render(); toast('Kategori eklendi.');
 }
-function deleteCustomCategory(id) {
+function deleteCustomCategory(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Özel Kategoriyi Sil', 'Bu özel kategori silinecek (geçmiş işlemleriniz korunur). Emin misiniz?', () => deleteCustomCategory(id, true));
   state.categories = state.categories.filter(c => c.id !== id);
   saveState(); openCategoryManagerModal(); render(); toast('Kategori silindi.');
 }
@@ -2272,7 +2398,10 @@ function submitTemplate(e, editId) {
   else state.templates.push(obj);
   saveState(); closeModal(); render(); toast('Hızlı şablon kaydedildi.');
 }
-function deleteTemplate(id) { state.templates = state.templates.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Şablon silindi.'); }
+function deleteTemplate(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Şablonu Sil', 'Bu hızlı şablon kalıcı olarak silinecek. Emin misiniz?', () => deleteTemplate(id, true));
+  state.templates = state.templates.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Şablon silindi.');
+}
 function runTemplate(id) {
   const tp = state.templates.find(x => x.id === id); if (!tp) return;
   state.transactions.unshift({ id: uid('tx'), type: tp.type, amount: tp.amount, accountId: tp.accountId, toAccountId: null, categoryId: tp.categoryId, title: tp.title, note: 'Hızlı şablon', date: todayISO() });

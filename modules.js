@@ -779,26 +779,55 @@ function undoRentalThisMonth(id) {
 function renderPaymentsSection() {
   const active = state.recurring.filter(r => r.active);
   const done = state.recurring.filter(r => !r.active);
-  const monthlyOut = active.filter(r => r.type === 'expense' && r.frequency === 'monthly').reduce((s, r) => s + r.amount, 0);
+  let annualOut = 0, annualLoans = 0, annualSubs = 0, annualBills = 0;
+  for (const r of active) {
+    if (r.type !== 'expense') continue;
+    const mult = r.frequency === 'weekly' ? 52 : r.frequency === 'yearly' ? 1 : 12;
+    const yr = (Number(r.amount) || 0) * mult;
+    annualOut += yr;
+    if (r.kind === 'loan') annualLoans += yr;
+    else if (r.kind === 'subscription') annualSubs += yr;
+    else annualBills += yr;
+  }
+  const monthlyEq = annualOut / 12;
 
   return `
     <div class="grid-2">
-      <div class="card card-pad"><div class="xs muted">Aktif Planlı Ödeme / Kredi</div><div class="extrabold tabular" style="font-size:16px;margin-top:4px;">${active.length} kayıt</div></div>
-      <div class="card card-pad"><div class="xs muted">Aylık Sabit Çıkış</div><div class="extrabold red tabular" style="font-size:16px;margin-top:4px;">${fmtMoney(monthlyOut)}</div></div>
+      <div class="card card-pad">
+        <div class="xs muted">Aylık Sabit Çıkış (Ort.)</div>
+        <div class="extrabold red tabular" style="font-size:16px;margin-top:4px;">${fmtMoney(monthlyEq)}</div>
+        <div class="xs muted" style="margin-top:2px;">${active.length} aktif plan</div>
+      </div>
+      <div class="card card-pad">
+        <div class="xs muted">Yıllık Sabit Yük (12 Ay)</div>
+        <div class="extrabold amber tabular" style="font-size:16px;margin-top:4px;">${fmtMoney(annualOut)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${annualSubs > 0 ? 'Abonelik: ' + fmtMoney(annualSubs) : (annualLoans > 0 ? 'Kredi: ' + fmtMoney(annualLoans) : 'Fatura & Aidat')}</div>
+      </div>
     </div>
+
+    ${annualOut > 0 ? `
+      <div class="card card-pad col" style="gap:6px;">
+        <div class="row-between xs"><span class="bold">💳 Sabit Gider & Abonelik Radarı (Yıllık)</span><span class="muted">Aylık / Yıllık</span></div>
+        ${annualLoans > 0 ? `<div class="row-between xs"><span class="muted">🏦 Kredi & Taksitler</span><span class="bold tabular">${fmtMoney(annualLoans / 12)}/ay • <strong>${fmtMoney(annualLoans)}/yıl</strong></span></div>` : ''}
+        ${annualBills > 0 ? `<div class="row-between xs"><span class="muted">🧾 Fatura, Aidat & Sigorta</span><span class="bold tabular">${fmtMoney(annualBills / 12)}/ay • <strong>${fmtMoney(annualBills)}/yıl</strong></span></div>` : ''}
+        ${annualSubs > 0 ? `<div class="row-between xs"><span class="muted">📱 Abonelikler</span><span class="bold tabular">${fmtMoney(annualSubs / 12)}/ay • <strong>${fmtMoney(annualSubs)}/yıl</strong></span></div>` : ''}
+      </div>` : ''}
 
     <div class="grid-2">
       <button class="btn-primary full" onclick="openRecurringFormModal()">+ Ödeme / Kredi Ekle</button>
       <button class="btn-primary full" style="background:#2563eb;" onclick="exportAllRecurringCalendar()">🔔 Tümünü iPhone'a Aktar</button>
     </div>
 
-    <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(79,70,229,0.32);" onclick="openTaxCalendarModal()">
-      <div>
-        <div class="xs bold indigo">📆 Yıllık Vergi Takvimi (MTV • Emlak • Kira Beyanı)</div>
-        <div class="xs muted" style="margin-top:2px;">Ocak, Mart, Mayıs, Temmuz ve Kasım için tek dokunuşla iPhone alarmı kur</div>
-      </div>
-      <span class="bold indigo">›</span>
-    </button>
+    <div class="grid-2">
+      <button class="card card-pad" style="text-align:left;border-color:rgba(79,70,229,0.32);" onclick="openTaxCalendarModal()">
+        <div class="xs bold indigo">📆 Yıllık Vergi Takvimi</div>
+        <div class="xs muted" style="margin-top:2px;">MTV, Emlak, Kira alarmı ›</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(15,107,91,0.32);" onclick="openFinanceCalendarModal()">
+        <div class="xs bold" style="color:var(--primary);">🗓️ Aylık Finans Takvimi</div>
+        <div class="xs muted" style="margin-top:2px;">Gün gün gelir/gider gör ›</div>
+      </button>
+    </div>
 
     <div class="col" style="gap:9px;">
       ${active.length ? active.map(r => {
@@ -2652,6 +2681,291 @@ function exportFilteredQueryCsv() {
   const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
   downloadBlob('kasa_defterim_sorgu_' + todayISO() + '.csv', csv, 'text/csv;charset=utf-8');
   toast(`Sorgu sonucu (${res.items.length} işlem) CSV olarak indirildi.`);
+}
+
+// ============================================================================
+// 17. GÜVENLE HARCANABİLİR BÜTÇE (SAFE-TO-SPEND) & FİNANSAL SAĞLIK ÖZETİ
+// ============================================================================
+function computeFinancialHealth() {
+  const now = new Date();
+  const today = todayISO();
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const monthEndISO = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(lastDay).padStart(2, '0');
+  const daysLeftInMonth = Math.max(1, lastDay - now.getDate() + 1);
+
+  const snap = computeRealNetWorthSnapshot();
+  // Upcoming bills/loans due before month end
+  let remainingMonthBills = 0;
+  for (const r of state.recurring) {
+    if (!r.active || r.type !== 'expense' || !r.nextDueDate) continue;
+    if (r.nextDueDate >= today && r.nextDueDate <= monthEndISO) {
+      remainingMonthBills += Number(r.amount) || 0;
+    }
+  }
+  const safeToSpend = snap.cashPos - snap.cardDebt - remainingMonthBills;
+  const dailySafe = safeToSpend / daysLeftInMonth;
+
+  // Average monthly income & expense over up to last 3 active months
+  let inc3 = 0, exp3 = 0, activeM = 0;
+  for (let i = 0; i < 3; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const t = monthlyTotals(d);
+    if (t.income > 0 || t.expense > 0) {
+      inc3 += t.income;
+      exp3 += t.expense;
+      activeM++;
+    }
+  }
+  const avgMonthlyInc = activeM > 0 ? inc3 / activeM : 0;
+  const avgMonthlyExp = activeM > 0 ? exp3 / activeM : 0;
+  const savingsRate = inc3 > 0 ? ((inc3 - exp3) / inc3) * 100 : null;
+  const liquidWealth = snap.cashPos + snap.depPrincipal + snap.goldVal + snap.fxVal;
+  const runwayMonths = avgMonthlyExp > 0 ? (liquidWealth / avgMonthlyExp) : null;
+  const debtRatio = snap.grossAssets > 0 ? (snap.totalDebts / snap.grossAssets) * 100 : 0;
+
+  return {
+    daysLeftInMonth, remainingMonthBills, cardDebt: snap.cardDebt, cashPos: snap.cashPos,
+    safeToSpend, dailySafe, avgMonthlyInc, avgMonthlyExp, savingsRate,
+    liquidWealth, runwayMonths, debtRatio
+  };
+}
+
+function renderFinancialHealthCard() {
+  const h = computeFinancialHealth();
+  const safeColor = h.safeToSpend >= 0 ? '#16a34a' : '#dc2626';
+  const runwayColor = h.runwayMonths === null ? 'var(--muted)' : (h.runwayMonths >= 6 ? '#16a34a' : h.runwayMonths >= 3 ? '#d97706' : '#dc2626');
+  const saveColor = h.savingsRate === null ? 'var(--muted)' : (h.savingsRate >= 20 ? '#16a34a' : h.savingsRate >= 0 ? '#d97706' : '#dc2626');
+
+  return `
+    <div class="card card-pad col" style="gap:10px;border-color:rgba(15,107,91,0.3);">
+      <div class="row-between">
+        <h2 class="sec-title">🛡️ Güvenle Harcanabilir & Sağlık</h2>
+        <span class="xs muted">Ay sonuna ${h.daysLeftInMonth} gün</span>
+      </div>
+      <div class="calc-preview col" style="gap:6px;">
+        <div class="row-between">
+          <span class="xs bold">Ay Sonuna Kadar Serbest Nakit</span>
+          <span class="extrabold tabular" style="font-size:17px;color:${safeColor};">${fmtMoney(h.safeToSpend)}</span>
+        </div>
+        <div class="row-between xs">
+          <span class="muted">Günlük Harcanabilir Limit:</span>
+          <span class="bold tabular" style="color:${safeColor};">${fmtMoney(h.dailySafe)} / gün</span>
+        </div>
+        <div class="xs muted" style="font-size:11px;">Hesap: Pozitif Kasa (${fmtMoney(h.cashPos)}) − Kart Borcu (${fmtMoney(h.cardDebt)}) − Kalan Sabit Ödemeler (${fmtMoney(h.remainingMonthBills)})</div>
+      </div>
+      <div class="grid-3" style="text-align:center;">
+        <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
+          <div class="xs muted" style="font-size:11px;">Acil Güvence</div>
+          <div class="xs extrabold tabular" style="margin-top:2px;color:${runwayColor};">${h.runwayMonths === null ? '—' : (h.runwayMonths.toFixed(1) + ' ay')}</div>
+        </div>
+        <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
+          <div class="xs muted" style="font-size:11px;">Tasarruf Oranı</div>
+          <div class="xs extrabold tabular" style="margin-top:2px;color:${saveColor};">${h.savingsRate === null ? '—' : ('%' + h.savingsRate.toFixed(0))}</div>
+        </div>
+        <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
+          <div class="xs muted" style="font-size:11px;">Borç / Varlık</div>
+          <div class="xs extrabold tabular" style="margin-top:2px;color:${h.debtRatio > 40 ? '#dc2626' : '#0f6b5b'};">%${h.debtRatio.toFixed(0)}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ============================================================================
+// 18. AYLIK FİNANS TAKVİMİ (GELİR / GİDER / VADE / KİRA / ÖDEME GÜN GÜN)
+// ============================================================================
+function collectCalendarEventsForMonth(year, monthIdx) {
+  const pad = n => String(n).padStart(2, '0');
+  const pref = `${year}-${pad(monthIdx + 1)}`;
+  const lastDay = new Date(year, monthIdx + 1, 0).getDate();
+  const byDay = {};
+  const addEv = (iso, ev) => {
+    if (!iso || !iso.startsWith(pref)) return;
+    const dKey = iso.slice(0, 10);
+    if (!byDay[dKey]) byDay[dKey] = { inc: 0, exp: 0, planned: 0, items: [] };
+    byDay[dKey].items.push(ev);
+    if (ev.kind === 'income') byDay[dKey].inc += ev.amount;
+    else if (ev.kind === 'expense') byDay[dKey].exp += ev.amount;
+    else byDay[dKey].planned++;
+  };
+
+  // 1. Actual recorded transactions
+  for (const tx of state.transactions) {
+    if (!tx.date || !tx.date.startsWith(pref)) continue;
+    addEv(tx.date, {
+      kind: tx.type,
+      planned: false,
+      title: tx.title,
+      sub: tx.type === 'transfer' ? 'Transfer' : ((catById(tx.categoryId)?.name) || ''),
+      amount: Number(tx.amount) || 0,
+      txId: tx.id
+    });
+  }
+
+  // 2. Active deposits maturing in this month
+  for (const dep of state.deposits) {
+    if (dep.status === 'closed') continue;
+    const m = depositMetrics(dep);
+    if (m.maturityDate && m.maturityDate.startsWith(pref)) {
+      addEv(m.maturityDate, {
+        kind: 'income',
+        planned: true,
+        title: '🏦 Vade Sonu: ' + dep.bankName,
+        sub: 'Net faiz: +' + fmtMoney(m.netInterest),
+        amount: m.netInterest
+      });
+    }
+  }
+
+  // 3. Active rentals expected on dueDay
+  for (const r of state.rentals) {
+    if (r.active === false) continue;
+    const d = Math.min(lastDay, Math.max(1, Number(r.dueDay) || 1));
+    const iso = `${pref}-${pad(d)}`;
+    const isPaid = Array.isArray(r.paidMonths) && r.paidMonths.includes(pref);
+    if (!isPaid) {
+      addEv(iso, {
+        kind: 'income',
+        planned: true,
+        title: '🏠 Beklenen Kira: ' + r.propertyName,
+        sub: r.tenantName || 'Planlı kira',
+        amount: Number(r.amount) || 0
+      });
+    }
+  }
+
+  // 4. Active recurring bills/loans
+  for (const r of state.recurring) {
+    if (!r.active || !r.nextDueDate) continue;
+    if (r.nextDueDate.startsWith(pref)) {
+      addEv(r.nextDueDate, {
+        kind: r.type === 'income' ? 'income' : 'expense',
+        planned: true,
+        title: '📅 Planlı: ' + r.title,
+        sub: FREQ_LABELS[r.frequency] || 'Planlı',
+        amount: Number(r.amount) || 0
+      });
+    }
+  }
+
+  // 5. Credit card payment due days
+  for (const a of state.accounts) {
+    if (a.type !== 'credit_card' || !a.dueDay) continue;
+    const debt = Math.max(0, -accountBalance(a.id));
+    if (debt <= 0) continue;
+    const d = Math.min(lastDay, Math.max(1, Number(a.dueDay)));
+    addEv(`${pref}-${pad(d)}`, {
+      kind: 'expense',
+      planned: true,
+      title: '💳 Kart Son Ödeme: ' + a.name,
+      sub: 'Güncel kart borcu',
+      amount: debt
+    });
+  }
+
+  // 6. Open debts with dueDate in this month
+  for (const d of state.debts) {
+    if (d.isSettled || !d.dueDate || !d.dueDate.startsWith(pref)) continue;
+    addEv(d.dueDate, {
+      kind: d.direction === 'receivable' ? 'income' : 'expense',
+      planned: true,
+      title: (d.direction === 'receivable' ? '🤝 Alacak Vadesi: ' : '🤝 Borç Vadesi: ') + d.personName,
+      sub: 'Kalan tutar',
+      amount: debtRemaining(d)
+    });
+  }
+
+  return byDay;
+}
+
+function shiftCalendarMonth(delta) {
+  const cur = ui.calMonth || new Date();
+  ui.calMonth = new Date(cur.getFullYear(), cur.getMonth() + delta, 1);
+  const pad = n => String(n).padStart(2, '0');
+  ui.calSelectedDay = `${ui.calMonth.getFullYear()}-${pad(ui.calMonth.getMonth() + 1)}-01`;
+  openFinanceCalendarModal();
+}
+
+function selectCalendarDay(iso) {
+  ui.calSelectedDay = iso;
+  openFinanceCalendarModal();
+}
+
+function openFinanceCalendarModal() {
+  const cm = ui.calMonth || new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  const year = cm.getFullYear(), mIdx = cm.getMonth();
+  const pad = n => String(n).padStart(2, '0');
+  const pref = `${year}-${pad(mIdx + 1)}`;
+  const today = todayISO();
+  if (!ui.calSelectedDay || !ui.calSelectedDay.startsWith(pref)) {
+    ui.calSelectedDay = today.startsWith(pref) ? today : `${pref}-01`;
+  }
+
+  const byDay = collectCalendarEventsForMonth(year, mIdx);
+  const firstDow = (new Date(year, mIdx, 1).getDay() + 6) % 7; // Monday = 0
+  const lastDay = new Date(year, mIdx + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push('<div class="cal-cell empty-cell"></div>');
+  for (let d = 1; d <= lastDay; d++) {
+    const iso = `${pref}-${pad(d)}`;
+    const info = byDay[iso];
+    const isSel = ui.calSelectedDay === iso;
+    const isToday = today === iso;
+    const hasInc = info && info.inc > 0;
+    const hasExp = info && info.exp > 0;
+    const hasPlan = info && info.items.some(x => x.planned);
+    cells.push(`
+      <button type="button" class="cal-cell ${isSel ? 'selected' : ''} ${isToday ? 'today' : ''}" onclick="selectCalendarDay('${iso}')">
+        <span>${d}</span>
+        <div class="cal-dots">
+          ${hasInc ? '<span class="cal-dot" style="background:#16a34a;"></span>' : ''}
+          ${hasExp ? '<span class="cal-dot" style="background:#dc2626;"></span>' : ''}
+          ${hasPlan && !hasInc && !hasExp ? '<span class="cal-dot" style="background:#2563eb;"></span>' : ''}
+        </div>
+      </button>`);
+  }
+
+  const selInfo = byDay[ui.calSelectedDay] || { inc: 0, exp: 0, items: [] };
+
+  showModal(`
+    <div class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">🗓️ Aylık Finans Takvimi</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="row-between">
+        <button type="button" class="icon-btn bold" style="font-size:18px;" onclick="shiftCalendarMonth(-1)">‹</button>
+        <span class="bold">${MONTHS_TR[mIdx]} ${year}</span>
+        <button type="button" class="icon-btn bold" style="font-size:18px;" onclick="shiftCalendarMonth(1)">›</button>
+      </div>
+      <div class="cal-grid">
+        ${['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'].map(w => `<div class="cal-dow">${w}</div>`).join('')}
+        ${cells.join('')}
+      </div>
+      <div class="row xs muted" style="justify-content:center;gap:12px;">
+        <span class="row" style="gap:4px;"><span class="dot" style="width:7px;height:7px;background:#16a34a;"></span>Gelir / Vade</span>
+        <span class="row" style="gap:4px;"><span class="dot" style="width:7px;height:7px;background:#dc2626;"></span>Gider / Ödeme</span>
+      </div>
+      <div class="col" style="gap:6px;border-top:1px solid var(--card-bd);padding-top:10px;">
+        <div class="row-between">
+          <span class="xs extrabold">${fmtDateShort(ui.calSelectedDay)}</span>
+          <span class="xs muted">${selInfo.items.length} kayıt</span>
+        </div>
+        <div class="card divide" style="max-height:210px;overflow-y:auto;">
+          ${selInfo.items.length ? selInfo.items.map(ev => {
+            const col = ev.kind === 'income' ? '#16a34a' : ev.kind === 'expense' ? '#dc2626' : '#2563eb';
+            const inner = `
+              <div class="grow">
+                <div class="bold xs truncate">${esc(ev.title)}</div>
+                <div class="muted" style="font-size:11px;">${ev.planned ? 'Planlı • ' : ''}${esc(ev.sub)}</div>
+              </div>
+              <div class="xs extrabold tabular" style="color:${col};flex-shrink:0;">${fmtMoney(ev.kind === 'expense' ? -ev.amount : ev.amount, { showPlus: ev.kind === 'income' })}</div>`;
+            return ev.txId
+              ? `<button class="list-btn" style="padding:9px 12px;" onclick="openTxModal('${ev.kind}','${ev.txId}')">${inner}</button>`
+              : `<div class="list-btn" style="padding:9px 12px;">${inner}</div>`;
+          }).join('') : '<div class="empty xs muted" style="padding:14px;">Bu gün için kayıt veya planlı vade bulunmuyor.</div>'}
+        </div>
+      </div>
+    </div>`);
 }
 
 // Boot app once both app.js and modules.js have loaded
