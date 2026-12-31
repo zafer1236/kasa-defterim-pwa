@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.0';
+const APP_VERSION = 'v5.1';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -46,7 +46,7 @@ const GOLD_TYPES = [
 ];
 
 const DEFAULT_GOLD_PRICES = {
-  gram24: 0, bilezik22: 0, ceyrek: 0, yarim: 0, tam: 0, ata: 0, ayar18: 0, ayar14: 0, gumus: 0, updatedAt: null
+  gram24: 0, bilezik22: 0, ceyrek: 0, yarim: 0, tam: 0, ata: 0, ayar18: 0, ayar14: 0, gumus: 0, updatedAt: null, source: ''
 };
 
 const FX_CURRENCIES = [
@@ -56,7 +56,7 @@ const FX_CURRENCIES = [
   { code: 'CHF', symbol: '₣', label: 'İsviçre Frangı (CHF)', flag: '🇨🇭' }
 ];
 
-const DEFAULT_FX_RATES = { USD: 0, EUR: 0, GBP: 0, CHF: 0, updatedAt: null };
+const DEFAULT_FX_RATES = { USD: 0, EUR: 0, GBP: 0, CHF: 0, updatedAt: null, source: '' };
 
 let storageAvailable = true;
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
@@ -127,7 +127,8 @@ function normalizeState(p) {
       notificationsEnabled: !!(p.settings && p.settings.notificationsEnabled),
       lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null,
       lastBackupAt: (p.settings && p.settings.lastBackupAt) || null,
-      defaultRemindDays: defRemind
+      defaultRemindDays: defRemind,
+      priceMode: (p.settings && p.settings.priceMode === 'sell') ? 'sell' : 'buy'
     }
   };
 }
@@ -1510,11 +1511,30 @@ function renderAssets() {
     ${sub === 'gold' ? renderGoldSection() : sub === 'fx' ? renderFxSection() : sub === 'deposits' ? (typeof renderDepositsSection === 'function' ? renderDepositsSection() : '') : (typeof renderOtherAssetsSection === 'function' ? renderOtherAssetsSection() : '')}`;
 }
 
+function setPriceMode(mode) {
+  state.settings.priceMode = mode === 'sell' ? 'sell' : 'buy';
+  saveState();
+  render();
+  if (state.settings.currency === '₺' && navigator.onLine) {
+    fetchLiveGoldAndFx();
+  } else {
+    toast(state.settings.priceMode === 'sell' ? 'Satış fiyatı modu seçildi.' : 'Alış fiyatı modu seçildi.');
+  }
+}
+
+function fmtPriceMeta(updatedAt, source) {
+  if (!updatedAt) return 'Henüz girilmedi';
+  const dStr = fmtDateShort(updatedAt);
+  const tPart = String(updatedAt).length >= 16 ? (' ' + String(updatedAt).slice(11, 16)) : '';
+  return dStr + tPart + (source ? (' • ' + source) : '');
+}
+
 function renderGoldSection() {
   const sum = goldPortfolioSummary();
   const items = state.goldItems;
   const hasAnyPrice = GOLD_TYPES.some(t => goldUnitPrice(t.id) > 0);
-  const updated = state.goldPrices.updatedAt ? fmtDateShort(state.goldPrices.updatedAt) : 'Henüz girilmedi';
+  const updated = fmtPriceMeta(state.goldPrices.updatedAt, state.goldPrices.source);
+  const pMode = state.settings.priceMode === 'sell' ? 'sell' : 'buy';
 
   return `
     <section class="hero-gold">
@@ -1533,18 +1553,26 @@ function renderGoldSection() {
 
     ${!hasAnyPrice ? `
       <button class="alert-box alert-amber row-between" onclick="fetchLiveGoldAndFx()">
-        <div class="grow"><div class="xs extrabold amber">Güncel altın fiyatlarını tek tıkla çekin</div><div class="xs muted" style="margin-top:2px;">"Fiyatları Güncelle" ile güncel ₺ altın fiyatlarını çekebilir veya "Elle Düzenle" ile kuyumcu fiyatınızı girebilirsiniz.</div></div>
+        <div class="grow"><div class="xs extrabold amber">Güncel Türkiye altın fiyatlarını tek tıkla çekin</div><div class="xs muted" style="margin-top:2px;">"Fiyatları Güncelle" ile Türkiye piyasası alış/satış fiyatlarını çekebilir veya "Düzenle" ile elle girebilirsiniz.</div></div>
         <span class="bold">›</span>
       </button>` : ''}
 
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
-        <div><h2 class="sec-title">Güncel Altın Fiyatları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
+        <div><h2 class="sec-title">Güncel Altın Fiyatları</h2><div class="xs muted">${esc(updated)}</div></div>
         <div class="row" style="gap:8px;">
           <button class="btn-link" onclick="openPriceAlertModal('','gold')">🎯 Alarm</button>
           <button class="btn-link" style="color:#b47312;" onclick="openGoldPricesModal()">Düzenle</button>
         </div>
       </div>
+      ${state.settings.currency === '₺' ? `
+        <div class="row-between xs">
+          <span class="muted">Türkiye Piyasası Fiyat Türü:</span>
+          <div class="row" style="gap:4px;">
+            <button class="chip ${pMode === 'buy' ? 'active' : ''}" style="padding:3px 9px;font-size:11px;" onclick="setPriceMode('buy')">Alış</button>
+            <button class="chip ${pMode === 'sell' ? 'active' : ''}" style="padding:3px 9px;font-size:11px;" onclick="setPriceMode('sell')">Satış</button>
+          </div>
+        </div>` : ''}
       <div class="grid-2">
         ${GOLD_TYPES.slice(0, 6).map(t => {
           const p = goldUnitPrice(t.id);
@@ -1586,7 +1614,8 @@ function renderGoldSection() {
 function renderFxSection() {
   const sum = fxPortfolioSummary();
   const items = state.fxItems;
-  const updated = state.fxRates.updatedAt ? fmtDateShort(state.fxRates.updatedAt) : 'Henüz girilmedi';
+  const updated = fmtPriceMeta(state.fxRates.updatedAt, state.fxRates.source);
+  const pMode = state.settings.priceMode === 'sell' ? 'sell' : 'buy';
 
   return `
     <section class="hero-fx">
@@ -1605,12 +1634,20 @@ function renderFxSection() {
 
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
-        <div><h2 class="sec-title">Güncel Döviz Kurları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
+        <div><h2 class="sec-title">Güncel Döviz Kurları</h2><div class="xs muted">${esc(updated)}</div></div>
         <div class="row" style="gap:8px;">
           <button class="btn-link" onclick="openPriceAlertModal('','fx')">🎯 Alarm</button>
           <button class="btn-link" style="color:#2563eb;" onclick="openFxRatesModal()">Düzenle</button>
         </div>
       </div>
+      ${state.settings.currency === '₺' ? `
+        <div class="row-between xs">
+          <span class="muted">Türkiye Piyasası Kur Türü:</span>
+          <div class="row" style="gap:4px;">
+            <button class="chip ${pMode === 'buy' ? 'active' : ''}" style="padding:3px 9px;font-size:11px;" onclick="setPriceMode('buy')">Alış</button>
+            <button class="chip ${pMode === 'sell' ? 'active' : ''}" style="padding:3px 9px;font-size:11px;" onclick="setPriceMode('sell')">Satış</button>
+          </div>
+        </div>` : ''}
       <div class="grid-2">
         ${FX_CURRENCIES.map(c => {
           const r = fxRate(c.code);
@@ -2799,6 +2836,7 @@ function submitGoldPrices(e) {
     state.goldPrices[t.id] = (v && v > 0) ? v : 0;
   }
   state.goldPrices.updatedAt = todayISO();
+  state.goldPrices.source = 'Elle Girildi';
   saveState(); closeModal();
   if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
   render(); toast('Güncel altın fiyatları kaydedildi.');
@@ -2914,6 +2952,7 @@ function submitFxRates(e) {
     state.fxRates[c.code] = (v && v > 0) ? v : 0;
   }
   state.fxRates.updatedAt = todayISO();
+  state.fxRates.source = 'Elle Girildi';
   saveState(); closeModal();
   if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
   render(); toast('Döviz kurları kaydedildi.');
@@ -3007,12 +3046,74 @@ function submitFxSell(e, itemId) {
   saveState(); closeModal(); render(); toast('Döviz bozduruldu.');
 }
 
-// ---- Live Gold + FX Fetch ----
+// ---- Live Gold + FX Fetch (Primary: Türkiye Piyasası Trunçgil Alış/Satış, Fallback: Global Spot) ----
 async function fetchLiveGoldAndFx() {
   const b1 = document.getElementById('btn-fetch-gold'), b2 = document.getElementById('btn-fetch-fx');
   if (b1) { b1.disabled = true; b1.textContent = 'Güncelleniyor...'; }
   if (b2) { b2.disabled = true; b2.textContent = 'Güncelleniyor...'; }
 
+  const mode = state.settings.priceMode === 'sell' ? 'sell' : 'buy';
+  const primaryField = mode === 'sell' ? 'Satış' : 'Alış';
+  const fallbackField = mode === 'sell' ? 'Alış' : 'Satış';
+  const modeLabel = mode === 'sell' ? 'Satış' : 'Alış';
+
+  function readTrPrice(obj, key) {
+    const row = obj && obj[key];
+    if (!row || typeof row !== 'object') return 0;
+    const v1 = parseAmount(row[primaryField]);
+    if (v1 && v1 > 0) return Number(v1.toFixed(2));
+    const v2 = parseAmount(row[fallbackField]);
+    return (v2 && v2 > 0) ? Number(v2.toFixed(2)) : 0;
+  }
+
+  // 1. Primary for TRY (₺): Real Turkish Market (Trunçgil JSON — Kapalıçarşı/Sarrafiye Alış/Satış)
+  if ((state.settings.currency || '₺') === '₺') {
+    try {
+      const res = await fetch('https://finans.truncgil.com/today.json', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        const gram24 = readTrPrice(d, 'gram-altin');
+        if (gram24 > 0) {
+          const mapGold = {
+            gram24: 'gram-altin',
+            bilezik22: '22-ayar-bilezik',
+            ceyrek: 'ceyrek-altin',
+            yarim: 'yarim-altin',
+            tam: 'tam-altin',
+            ata: 'ata-altin',
+            ayar18: '18-ayar-altin',
+            ayar14: '14-ayar-altin',
+            gumus: 'gumus'
+          };
+          for (const t of GOLD_TYPES) {
+            let p = readTrPrice(d, mapGold[t.id]);
+            if (!p && t.id === 'ata') p = readTrPrice(d, 'cumhuriyet-altini');
+            if (!p && t.ratioFrom24 > 0) p = Number((gram24 * t.ratioFrom24).toFixed(2));
+            if (p > 0) state.goldPrices[t.id] = p;
+          }
+          const stamp = (d && d.Update_Date) || todayISO();
+          const srcLabel = 'TR Piyasa (' + modeLabel + ')';
+          state.goldPrices.updatedAt = stamp;
+          state.goldPrices.source = srcLabel;
+
+          for (const c of FX_CURRENCIES) {
+            const r = readTrPrice(d, c.code);
+            if (r > 0) state.fxRates[c.code] = r;
+          }
+          state.fxRates.updatedAt = stamp;
+          state.fxRates.source = srcLabel;
+
+          saveState();
+          if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
+          render();
+          toast(`Türkiye piyasası (${modeLabel}) fiyatları güncellendi!`);
+          return;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 2. Automatic Fallback (or non-TRY currency): International Spot currency-api
   async function fetchFirst(path) {
     const bases = ['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/', 'https://latest.currency-api.pages.dev/v1/currencies/'];
     for (const base of bases) {
@@ -3041,12 +3142,14 @@ async function fetchLiveGoldAndFx() {
     }
     const dateStamp = (xauData && xauData.date) || todayISO();
     state.goldPrices.updatedAt = dateStamp;
+    state.goldPrices.source = 'Uluslararası Spot';
 
     if (usdData && usdData.usd && usdData.usd[curCode]) state.fxRates.USD = Number(usdData.usd[curCode].toFixed(2));
     if (eurData && eurData.eur && eurData.eur[curCode]) state.fxRates.EUR = Number(eurData.eur[curCode].toFixed(2));
     if (gbpData && gbpData.gbp && gbpData.gbp[curCode]) state.fxRates.GBP = Number(gbpData.gbp[curCode].toFixed(2));
     if (chfData && chfData.chf && chfData.chf[curCode]) state.fxRates.CHF = Number(chfData.chf[curCode].toFixed(2));
     state.fxRates.updatedAt = dateStamp;
+    state.fxRates.source = 'Uluslararası Spot';
 
     saveState();
     if (typeof evaluatePriceAlerts === 'function') evaluatePriceAlerts({ notify: true });
