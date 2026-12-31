@@ -2628,8 +2628,12 @@ function openAnalyticsQueryModal(opts) {
       </div>
 
       <div>
-        <label class="field-lbl">Kelime / Açıklama Ara (örn: benzin, shell, elektrik, faiz)</label>
-        <input id="aq-kw" type="search" value="${esc(ui.queryKeyword)}" oninput="onAnalyticsFilterChange()" placeholder="İsteğe bağlı kelime yazın..." />
+        <label class="field-lbl">Kelime / #Etiket Ara (örn: benzin, #tatil, #araba, faiz)</label>
+        <input id="aq-kw" type="search" value="${esc(ui.queryKeyword)}" oninput="onAnalyticsFilterChange()" placeholder="İsteğe bağlı kelime veya #etiket yazın..." />
+        ${(() => {
+          const tags = typeof collectAllTags === 'function' ? collectAllTags().slice(0, 8) : [];
+          return tags.length ? `<div class="wrap" style="margin-top:6px;">${tags.map(t => `<button type="button" class="chip ${trLower(ui.queryKeyword) === t.tag ? 'active' : ''}" style="padding:3px 8px;font-size:11px;" onclick="ui.queryKeyword='${esc(t.tag)}';openAnalyticsQueryModal()">🏷️ ${esc(t.tag)} (${t.count})</button>`).join('')}</div>` : '';
+        })()}
       </div>
 
       <div class="grid-2">

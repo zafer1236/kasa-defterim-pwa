@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v4.5';
+const APP_VERSION = 'v5.0';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -171,8 +171,192 @@ let ui = {
   calSelectedDay: ''
 };
 
+const IDB_NAME = 'kasa_defterim_db_v1';
+const IDB_VERSION = 1;
+let _idbPromise = null;
+const idbStatus = {
+  ready: false,
+  persisted: false,
+  quotaBytes: 0,
+  usageBytes: 0,
+  receiptCount: 0,
+  receiptBytes: 0
+};
+
+function idbOpen() {
+  if (_idbPromise) return _idbPromise;
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  _idbPromise = new Promise(resolve => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        if (!db.objectStoreNames.contains('receipts')) db.createObjectStore('receipts', { keyPath: 'id' });
+      };
+      req.onsuccess = e => { idbStatus.ready = true; resolve(e.target.result); };
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+  return _idbPromise;
+}
+
+async function idbSaveState(snapshot) {
+  const db = await idbOpen();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put({ savedAt: Date.now(), state: snapshot }, 'main_state');
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function idbLoadState() {
+  const db = await idbOpen();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').get('main_state');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+
+async function idbPutReceipt(id, dataUrl, size) {
+  const db = await idbOpen();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction('receipts', 'readwrite');
+      tx.objectStore('receipts').put({ id, dataUrl, size: size || dataUrl.length, createdAt: todayISO() });
+      tx.oncomplete = () => { refreshReceiptStats(); resolve(true); };
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function idbGetReceipt(id) {
+  const db = await idbOpen();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction('receipts', 'readonly');
+      const req = tx.objectStore('receipts').get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+
+async function idbDeleteReceipt(id) {
+  const db = await idbOpen();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction('receipts', 'readwrite');
+      tx.objectStore('receipts').delete(id);
+      tx.oncomplete = () => { refreshReceiptStats(); resolve(true); };
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function idbClearAll() {
+  const db = await idbOpen();
+  if (!db) return;
+  await new Promise(resolve => {
+    try {
+      const tx = db.transaction(['kv', 'receipts'], 'readwrite');
+      tx.objectStore('kv').clear();
+      tx.objectStore('receipts').clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch (e) { resolve(); }
+  });
+  idbStatus.receiptCount = 0;
+  idbStatus.receiptBytes = 0;
+}
+
+async function refreshReceiptStats() {
+  const db = await idbOpen();
+  if (!db) return;
+  try {
+    await new Promise(resolve => {
+      const tx = db.transaction('receipts', 'readonly');
+      const req = tx.objectStore('receipts').getAll();
+      req.onsuccess = () => {
+        const rows = req.result || [];
+        idbStatus.receiptCount = rows.length;
+        idbStatus.receiptBytes = rows.reduce((s, r) => s + (Number(r.size) || (r.dataUrl ? r.dataUrl.length : 0)), 0);
+        resolve();
+      };
+      req.onerror = () => resolve();
+    });
+  } catch (e) {}
+  await refreshStorageEstimate();
+}
+
+async function refreshStorageEstimate() {
+  try {
+    if (navigator.storage && typeof navigator.storage.persisted === 'function') {
+      idbStatus.persisted = !!(await navigator.storage.persisted());
+    }
+    if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+      const est = await navigator.storage.estimate();
+      if (est) {
+        idbStatus.quotaBytes = Number(est.quota) || 0;
+        idbStatus.usageBytes = Number(est.usage) || 0;
+      }
+    }
+  } catch (e) {}
+}
+
+function stateRecordWeight(st) {
+  if (!st) return 0;
+  return (st.transactions?.length || 0) + (st.debts?.length || 0) + (st.deposits?.length || 0)
+    + (st.rentals?.length || 0) + (st.goldItems?.length || 0) + (st.fxItems?.length || 0)
+    + (st.otherAssets?.length || 0) + (st.goals?.length || 0) + (st.recurring?.length || 0);
+}
+
+async function initPersistentStorage() {
+  try {
+    if (navigator.storage && typeof navigator.storage.persist === 'function') {
+      idbStatus.persisted = !!(await navigator.storage.persist());
+    }
+  } catch (e) {}
+
+  const db = await idbOpen();
+  if (db) {
+    storageAvailable = true;
+    const saved = await idbLoadState();
+    const idbWeight = saved && saved.state ? stateRecordWeight(saved.state) : -1;
+    const lsWeight = stateRecordWeight(state);
+    if (saved && saved.state && idbWeight > lsWeight) {
+      state = normalizeState(saved.state);
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    } else {
+      await idbSaveState(clone(state));
+    }
+    await refreshReceiptStats();
+    if (ui.tab === 'settings') render();
+  }
+}
+
 function saveState() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { storageAvailable = false; }
+  let lsOk = false;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); lsOk = true; } catch (e) {}
+  if (idbStatus.ready || typeof indexedDB !== 'undefined') {
+    idbSaveState(clone(state)).catch(() => {});
+    storageAvailable = true;
+  } else if (!lsOk) {
+    storageAvailable = false;
+  }
 }
 
 function applyTheme() {
@@ -192,6 +376,21 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'
 function trLower(s) {
   const str = String(s == null ? '' : s);
   try { return str.toLocaleLowerCase('tr-TR'); } catch (e) { return str.toLowerCase(); }
+}
+function extractTagsFromText(text) {
+  const s = String(text || '');
+  const m = s.match(/#[a-zA-Z0-9_çğıöşüÇĞİÖŞÜ]+/g);
+  return m ? [...new Set(m.map(t => trLower(t)))] : [];
+}
+function collectAllTags() {
+  const counts = {};
+  for (const tx of state.transactions) {
+    const tags = extractTagsFromText((tx.title || '') + ' ' + (tx.note || ''));
+    for (const t of tags) counts[t] = (counts[t] || 0) + 1;
+  }
+  return Object.entries(counts)
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 function parseSingleNumber(raw) {
   let s = String(raw == null ? '' : raw).trim().replace(/\s/g, '');
@@ -298,18 +497,37 @@ function recordNetWorthSnapshot() {
     saveState();
   } catch (e) {}
 }
+function fmtBytesHuman(b) {
+  const n = Number(b) || 0;
+  if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  return (n / 1024).toFixed(1) + ' KB';
+}
 function getStorageUsageInfo() {
-  let bytes = 0;
+  let stateBytes = 0;
   try {
     const raw = (storageAvailable && localStorage.getItem(STORAGE_KEY)) || JSON.stringify(state);
-    bytes = typeof Blob !== 'undefined' ? new Blob([raw]).size : raw.length * 2;
+    stateBytes = typeof Blob !== 'undefined' ? new Blob([raw]).size : raw.length * 2;
   } catch (e) {
-    bytes = JSON.stringify(state).length * 2;
+    stateBytes = JSON.stringify(state).length * 2;
   }
-  const kb = bytes / 1024;
-  const maxKb = 5000;
-  const pct = Math.min(100, (kb / maxKb) * 100);
-  return { bytes, kb, maxKb, pct };
+  const totalLocalBytes = stateBytes + (idbStatus.receiptBytes || 0);
+  const usedBytes = idbStatus.usageBytes > totalLocalBytes ? idbStatus.usageBytes : totalLocalBytes;
+  const idbActive = idbStatus.ready;
+  const quotaBytes = idbActive ? (idbStatus.quotaBytes || (512 * 1024 * 1024)) : (5000 * 1024);
+  const pct = quotaBytes > 0 ? Math.min(100, (usedBytes / quotaBytes) * 100) : 0;
+  return {
+    bytes: usedBytes,
+    kb: usedBytes / 1024,
+    maxKb: Math.round(quotaBytes / 1024),
+    pct,
+    idbActive,
+    persisted: idbStatus.persisted,
+    receiptCount: idbStatus.receiptCount,
+    receiptBytes: idbStatus.receiptBytes,
+    usedLabel: fmtBytesHuman(usedBytes),
+    quotaLabel: idbActive ? fmtBytesHuman(quotaBytes) : '5.000 KB'
+  };
 }
 let _pendingConfirmFn = null;
 function openConfirmModal(title, message, onConfirm) {
@@ -874,7 +1092,7 @@ function renderTxRow(tx, showDate) {
     <button class="tx-row" onclick="openTxModal('${tx.type}','${tx.id}')">
       <div class="tx-badge" style="background:${badgeColor}20;color:${badgeColor};">${isTrf ? '⇄' : isInc ? '↑' : '↓'}</div>
       <div class="grow">
-        <div class="tx-title truncate">${esc(tx.title)}</div>
+        <div class="tx-title truncate">${esc(tx.title)}${tx.hasReceipt ? ' <span title="Fiş fotoğrafı ekli" style="font-size:12px;">📷</span>' : ''}</div>
         <div class="xs muted truncate">${esc(sub)}${showDate ? ' • ' + fmtDateShort(tx.date) : ''}</div>
         ${tx.note ? `<div class="xs muted truncate" style="font-style:italic;opacity:.8;">${esc(tx.note)}</div>` : ''}
       </div>
@@ -1558,6 +1776,13 @@ function renderReports() {
         <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_market',keyword:''})">🛒 Market & Gıda</button>
         <button class="chip active-blue" onclick="openAnalyticsQueryModal({preset:'this_year',type:'all',catId:'all',keyword:''})">📅 Özel Tarih Aralığı</button>
       </div>
+      ${(() => {
+        const tags = collectAllTags().slice(0, 8);
+        return tags.length ? `
+          <div class="wrap" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+            ${tags.map(t => `<button class="chip" style="padding:3px 8px;font-size:11px;" onclick="openAnalyticsQueryModal({preset:'all',type:'all',catId:'all',keyword:'${esc(t.tag)}'})">🏷️ ${esc(t.tag)} (${t.count})</button>`).join('')}
+          </div>` : '';
+      })()}
     </div>
 
     <div class="card card-pad col" style="gap:10px;">
@@ -1756,11 +1981,11 @@ function renderSettings() {
         </div>
         <div style="border-top:1px solid var(--card-bd);padding-top:12px;" class="col">
           <div class="row-between xs">
-            <span class="bold">💾 Yerel Hafıza Kullanımı</span>
-            <span class="bold tabular" style="color:${storageColor};">${storage.kb.toFixed(1)} KB / ${storage.maxKb.toLocaleString('tr-TR')} KB (%${storage.pct.toFixed(1)})</span>
+            <span class="bold">💾 ${storage.idbActive ? 'Yerel Veritabanı (IndexedDB / iOS SQLite)' : 'Yerel Hafıza Kullanımı'}</span>
+            <span class="bold tabular" style="color:${storageColor};">${storage.usedLabel} / ${storage.quotaLabel}</span>
           </div>
           <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${Math.max(1, storage.pct)}%;background:${storageColor};"></div></div>
-          <div class="xs muted">Tüm verileriniz yalnızca bu cihazın yerel belleğinde saklanır.</div>
+          <div class="xs muted">${storage.idbActive ? '✓ Çift-Korumalı kayıt aktif' : 'Standart bellek'}${storage.persisted ? ' • 🔒 Kalıcı koruma açık' : ''}${storage.receiptCount > 0 ? (' • 📷 ' + storage.receiptCount + ' fiş (' + fmtBytesHuman(storage.receiptBytes) + ')') : ''}</div>
         </div>
         <div style="border-top:1px solid var(--card-bd);padding-top:12px;" class="row-between">
           <div><div class="bold">4 Haneli PIN Kilidi</div><div class="xs muted">${pinOn ? 'Aktif — açılışta PIN sorulur' : 'Kapalı — isteğe bağlı koruma'}</div></div>
@@ -1847,10 +2072,110 @@ function onTxAmountInput(val) {
   const res = parseAmount(s);
   prevEl.textContent = Number.isFinite(res) ? ('= ' + fmtMoney(res, { forceShow: true })) : 'Geçersiz işlem';
 }
+let _pendingReceiptDataUrl = null;
+let _pendingReceiptRemoved = false;
+
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    try {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('read_err'));
+      reader.onload = ev => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('img_err'));
+        img.onload = () => {
+          const maxSide = 1100;
+          let w = img.width, h = img.height;
+          if (w > maxSide || h > maxSide) {
+            if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
+            else { w = Math.round((w * maxSide) / h); h = maxSide; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          resolve(dataUrl);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    } catch (e) { reject(e); }
+  });
+}
+
+async function onTxReceiptSelected(inp) {
+  const file = inp && inp.files && inp.files[0];
+  if (inp) inp.value = '';
+  if (!file) return;
+  toast('Fiş fotoğrafı sıkıştırılıyor...');
+  try {
+    const dataUrl = await compressImageFile(file);
+    _pendingReceiptDataUrl = dataUrl;
+    _pendingReceiptRemoved = false;
+    renderTxReceiptPreview(dataUrl);
+    toast(`Fiş eklendi (${fmtBytesHuman(dataUrl.length)}). Kaydet'e basın.`);
+  } catch (e) {
+    toast('Fotoğraf işlenemedi.');
+  }
+}
+
+function clearPendingReceipt() {
+  _pendingReceiptDataUrl = null;
+  _pendingReceiptRemoved = true;
+  renderTxReceiptPreview(null);
+}
+
+function renderTxReceiptPreview(dataUrl) {
+  const box = document.getElementById('tx-receipt-preview');
+  if (!box) return;
+  if (!dataUrl) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = `
+    <div class="row-between" style="background:var(--soft);padding:8px 10px;border-radius:12px;">
+      <button type="button" class="row grow" style="text-align:left;" onclick="openReceiptViewerModal()">
+        <img src="${dataUrl}" alt="Fiş" style="width:42px;height:42px;object-fit:cover;border-radius:8px;flex-shrink:0;" />
+        <div class="grow"><div class="xs bold">Fiş Fotoğrafı Hazır</div><div class="xs muted">Büyütmek için dokunun (${fmtBytesHuman(dataUrl.length)})</div></div>
+      </button>
+      <button type="button" class="btn-danger-soft" onclick="clearPendingReceipt()">Kaldır</button>
+    </div>`;
+}
+
+async function loadTxReceiptPreview(txId) {
+  const rec = await idbGetReceipt(txId);
+  if (rec && rec.dataUrl) {
+    _pendingReceiptDataUrl = rec.dataUrl;
+    renderTxReceiptPreview(rec.dataUrl);
+  }
+}
+
+function openReceiptViewerModal() {
+  if (!_pendingReceiptDataUrl) return;
+  const imgUrl = _pendingReceiptDataUrl;
+  showModal(`
+    <div class="col" style="gap:10px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">📷 Fiş / Fatura Görüntüsü</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <img src="${imgUrl}" alt="Fiş" style="width:100%;max-height:72vh;object-fit:contain;border-radius:14px;background:#000;" />
+    </div>`);
+}
+
+function appendTagToNote(tag) {
+  const el = document.getElementById('tx-note');
+  if (!el) return;
+  const cur = el.value.trim();
+  if (trLower(cur).includes(trLower(tag))) return;
+  el.value = cur ? (cur + ' ' + tag) : tag;
+}
+
 function duplicateTx(id) {
   const tx = state.transactions.find(t => t.id === id);
   if (!tx) return;
-  const copy = Object.assign({}, tx, { id: uid('tx'), date: todayISO() });
+  const copy = Object.assign({}, tx, { id: uid('tx'), date: todayISO(), hasReceipt: false });
   state.transactions.unshift(copy);
   saveState(); closeModal(); render();
   toast(`"${tx.title}" bugüne kopyalandı.`);
@@ -1858,7 +2183,10 @@ function duplicateTx(id) {
 function openTxModal(defaultType, editId) {
   const tx = editId ? state.transactions.find(t => t.id === editId) : null;
   _txCatTouchedManually = !!tx;
+  _pendingReceiptDataUrl = null;
+  _pendingReceiptRemoved = false;
   renderTxModalContent(tx ? tx.type : (defaultType || 'expense'), tx);
+  if (tx && tx.hasReceipt) loadTxReceiptPreview(tx.id);
 }
 function renderTxModalContent(type, tx) {
   const cats = state.categories.filter(c => c.type === (type === 'income' ? 'income' : 'expense'));
@@ -1866,6 +2194,7 @@ function renderTxModalContent(type, tx) {
   const toAccOpts = state.accounts.map(a => `<option value="${a.id}" ${(tx ? tx.toAccountId : ((state.accounts[1] || state.accounts[0])?.id)) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   const catOpts = cats.map(c => `<option value="${c.id}" ${(tx ? tx.categoryId : (cats[0] && cats[0].id)) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const txLookup = tx ? `state.transactions.find(t=>t.id==='${tx.id}')||null` : 'null';
+  const existingTags = collectAllTags().slice(0, 6);
 
   showModal(`
     <form onsubmit="submitTx(event,'${tx ? tx.id : ''}')" class="col" style="gap:12px;">
@@ -1902,10 +2231,20 @@ function renderTxModalContent(type, tx) {
         </div>` : ''}
       <div class="grid-2">
         <div><label class="field-lbl">Tarih</label><input id="tx-date" type="date" value="${tx ? tx.date.slice(0, 10) : todayISO()}" /></div>
-        <div><label class="field-lbl">Not</label><input id="tx-note" type="text" value="${esc(tx ? tx.note : '')}" placeholder="İsteğe bağlı" /></div>
+        <div><label class="field-lbl">Not / #Etiket</label><input id="tx-note" type="text" value="${esc(tx ? tx.note : '')}" placeholder="Örn: #tatil #araba" /></div>
+      </div>
+      ${existingTags.length ? `<div class="wrap">${existingTags.map(t => `<button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="appendTagToNote('${esc(t.tag)}')">+ ${esc(t.tag)}</button>`).join('')}</div>` : ''}
+      <div class="col" style="gap:6px;">
+        <div class="row-between">
+          <span class="field-lbl" style="margin:0;">📷 Fiş / Fatura Fotoğrafı (IndexedDB)</span>
+          <button type="button" class="chip" style="padding:4px 9px;font-size:11.5px;" onclick="document.getElementById('tx-receipt-input').click()">📷 Fotoğraf Seç</button>
+        </div>
+        <input id="tx-receipt-input" type="file" accept="image/*" style="display:none;" onchange="onTxReceiptSelected(this)" />
+        <div id="tx-receipt-preview"></div>
       </div>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
+  if (_pendingReceiptDataUrl) renderTxReceiptPreview(_pendingReceiptDataUrl);
 }
 function submitTx(e, editId) {
   e.preventDefault();
@@ -1923,30 +2262,48 @@ function submitTx(e, editId) {
   const instEl = document.getElementById('tx-inst');
   const instCount = (!editId && type === 'expense' && instEl) ? Math.max(1, Number(instEl.value) || 1) : 1;
 
+  let receiptTargetId = null;
   if (editId) {
     const i = state.transactions.findIndex(t => t.id === editId);
-    if (i >= 0) state.transactions[i] = Object.assign({}, state.transactions[i], { type, amount, accountId, toAccountId, categoryId, title, date, note });
+    if (i >= 0) {
+      const hasReceipt = _pendingReceiptRemoved ? false : (_pendingReceiptDataUrl ? true : !!state.transactions[i].hasReceipt);
+      state.transactions[i] = Object.assign({}, state.transactions[i], { type, amount, accountId, toAccountId, categoryId, title, date, note, hasReceipt });
+      receiptTargetId = editId;
+    }
   } else if (instCount > 1) {
     const perInst = Math.round((amount / instCount) * 100) / 100;
     for (let k = 0; k < instCount; k++) {
       const amt = (k === instCount - 1) ? Number((amount - perInst * (instCount - 1)).toFixed(2)) : perInst;
+      const newId = uid('tx');
+      if (k === 0 && _pendingReceiptDataUrl) receiptTargetId = newId;
       state.transactions.unshift({
-        id: uid('tx'), type, amount: amt, accountId, toAccountId: null, categoryId,
+        id: newId, type, amount: amt, accountId, toAccountId: null, categoryId,
         title: `${title} (${k + 1}/${instCount} Taksit)`,
         note: note || `Toplam ${fmtMoney(amount, { forceShow: true })} / ${instCount} taksit`,
-        date: addMonthsISO(date, k)
+        date: addMonthsISO(date, k),
+        hasReceipt: k === 0 && !!_pendingReceiptDataUrl
       });
     }
     toast(`${instCount} taksit (${fmtMoney(perInst, { forceShow: true })}/ay) oluşturuldu.`);
   } else {
-    state.transactions.unshift({ id: uid('tx'), type, amount, accountId, toAccountId, categoryId, title, date, note });
+    const newId = uid('tx');
+    receiptTargetId = newId;
+    state.transactions.unshift({ id: newId, type, amount, accountId, toAccountId, categoryId, title, date, note, hasReceipt: !!_pendingReceiptDataUrl });
     toast('İşlem kaydedildi.');
   }
+  if (receiptTargetId) {
+    if (_pendingReceiptRemoved) idbDeleteReceipt(receiptTargetId).catch(() => {});
+    else if (_pendingReceiptDataUrl) idbPutReceipt(receiptTargetId, _pendingReceiptDataUrl, _pendingReceiptDataUrl.length).catch(() => {});
+  }
+  _pendingReceiptDataUrl = null;
+  _pendingReceiptRemoved = false;
   saveState(); closeModal(); render();
 }
 function deleteTx(id, confirmed) {
   if (!confirmed) return openConfirmModal('İşlemi Sil', 'Bu gelir/gider kaydı kalıcı olarak silinecek. Emin misiniz?', () => deleteTx(id, true));
-  state.transactions = state.transactions.filter(t => t.id !== id); saveState(); closeModal(); render(); toast('İşlem silindi.');
+  state.transactions = state.transactions.filter(t => t.id !== id);
+  idbDeleteReceipt(id).catch(() => {});
+  saveState(); closeModal(); render(); toast('İşlem silindi.');
 }
 
 // ---- Account Modal (with Credit Card Limit, Statement/Due Days & 1-Tap Pay!) ----
@@ -2720,7 +3077,8 @@ function executeResetAllData() {
   state = normalizeState(null);
   state.settings.pinHash = pinHash;
   state.settings.theme = theme;
-  saveState(); closeModal(); render(); toast('Tüm veriler sıfırlandı.');
+  idbClearAll().then(() => saveState()).catch(() => saveState());
+  closeModal(); render(); toast('Tüm veriler sıfırlandı.');
 }
 
 // ---- Backups & CSV Exports ----
@@ -2867,6 +3225,7 @@ function bootApp() {
   applyTheme();
   processAutoRecurring();
   render();
+  initPersistentStorage();
   if (state.settings.pinHash) startPinFlow('unlock');
 
   if ('serviceWorker' in navigator) {
