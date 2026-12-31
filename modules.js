@@ -531,10 +531,16 @@ function rentalSummary() {
   return { count: active.length, monthlyTotal, collected, remaining: Math.max(0, monthlyTotal - collected), pendingCount };
 }
 
+function shiftRentalYear(delta) {
+  ui.rentalYear = (ui.rentalYear || new Date().getFullYear()) + delta;
+  render();
+}
+
 function renderRentalsSection() {
   const sum = rentalSummary();
   const list = state.rentals;
   const now = new Date();
+  const rYear = ui.rentalYear || now.getFullYear();
 
   return `
     <section class="hero-rent">
@@ -568,7 +574,14 @@ function renderRentalsSection() {
     <div class="col" style="gap:9px;">
       <div class="row-between">
         <h2 class="sec-title">Mülkler & Kira Günleri</h2>
-        ${list.length ? '<button class="btn-link" onclick="exportRentalsCsv()">CSV İndir</button>' : ''}
+        <div class="row" style="gap:6px;">
+          <div class="row" style="gap:2px;background:var(--soft);border-radius:10px;padding:2px 4px;">
+            <button type="button" class="icon-btn bold" style="width:24px;height:24px;font-size:15px;" onclick="shiftRentalYear(-1)" title="Önceki Yıl">‹</button>
+            <span class="xs extrabold tabular" style="padding:0 3px;">${rYear}</span>
+            <button type="button" class="icon-btn bold" style="width:24px;height:24px;font-size:15px;" onclick="shiftRentalYear(1)" title="Sonraki Yıl">›</button>
+          </div>
+          ${list.length ? '<button class="btn-link" onclick="exportRentalsCsv()">CSV</button>' : ''}
+        </div>
       </div>
       ${list.length ? list.map(r => {
         const paid = isRentalPaidThisMonth(r);
@@ -598,13 +611,13 @@ function renderRentalsSection() {
             </div>
             ${r.increaseMonth ? `<div class="xs muted">📈 Yıllık artış ayı: <strong>${MONTHS_TR[r.increaseMonth - 1]}</strong></div>` : ''}
             <div class="col" style="gap:4px;">
-              <div class="row-between" style="font-size:11px;"><span class="muted">${now.getFullYear()} Ödeme Takvimi (dokun → işaretle)</span><span class="bold green">${SHORT_MONTHS_TR.filter((_, i) => (r.paidMonths || []).includes(now.getFullYear() + '-' + String(i + 1).padStart(2, '0'))).length}/12 ay</span></div>
+              <div class="row-between" style="font-size:11px;"><span class="muted">${rYear} Ödeme Takvimi (dokun → işaretle)</span><span class="bold green">${SHORT_MONTHS_TR.filter((_, i) => (r.paidMonths || []).includes(rYear + '-' + String(i + 1).padStart(2, '0'))).length}/12 ay</span></div>
               <div class="month-grid">
                 ${SHORT_MONTHS_TR.map((lbl, idx) => {
-                  const mKey = now.getFullYear() + '-' + String(idx + 1).padStart(2, '0');
+                  const mKey = rYear + '-' + String(idx + 1).padStart(2, '0');
                   const isPaidM = Array.isArray(r.paidMonths) && r.paidMonths.includes(mKey);
-                  const isCurM = idx === now.getMonth();
-                  return `<button type="button" class="month-pill ${isPaidM ? 'paid' : ''} ${isCurM ? 'cur' : ''}" onclick="toggleRentalMonth('${r.id}','${mKey}')" title="${MONTHS_TR[idx]} ${now.getFullYear()}">${isPaidM ? '✓ ' : ''}${lbl}</button>`;
+                  const isCurM = rYear === now.getFullYear() && idx === now.getMonth();
+                  return `<button type="button" class="month-pill ${isPaidM ? 'paid' : ''} ${isCurM ? 'cur' : ''}" onclick="toggleRentalMonth('${r.id}','${mKey}')" title="${MONTHS_TR[idx]} ${rYear}">${isPaidM ? '✓ ' : ''}${lbl}</button>`;
                 }).join('')}
               </div>
             </div>
@@ -993,23 +1006,25 @@ function mutePriceAlert(id) {
   saveState(); render(); toast('Alarm susturuldu.');
 }
 
-function deletePriceAlert(id) {
+function deletePriceAlert(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Fiyat Alarmını Sil', 'Bu hedef fiyat alarmı kalıcı olarak silinecek. Emin misiniz?', () => deletePriceAlert(id, true));
   state.priceAlerts = state.priceAlerts.filter(x => x.id !== id);
   saveState(); closeModal(); render(); toast('Fiyat alarmı silindi.');
 }
 
 // ============================================================================
-// 5. PLANLAMA & HATIRLATMALAR EKRANI (Kiralar + Ödeme/Kredi + Fiyat Alarmları)
+// 5. PLANLAMA & HATIRLATMALAR EKRANI (Kiralar + Ödeme/Kredi + Alarmlar + Hedefler)
 // ============================================================================
 function renderPlanScreen() {
   const sub = ui.planSubTab || 'rentals';
   return `
-    <div class="seg">
-      <button class="${sub === 'rentals' ? 'active' : 'muted'}" onclick="ui.planSubTab='rentals';render()">🏠 Kiralar</button>
-      <button class="${sub === 'payments' ? 'active' : 'muted'}" onclick="ui.planSubTab='payments';render()">📅 Ödeme/Kredi</button>
-      <button class="${sub === 'alerts' ? 'active' : 'muted'}" onclick="ui.planSubTab='alerts';render()">🎯 Alarmlar</button>
+    <div class="seg seg-4">
+      <button class="${sub === 'rentals' ? 'active' : 'muted'}" onclick="ui.planSubTab='rentals';render()">🏠 Kira</button>
+      <button class="${sub === 'payments' ? 'active' : 'muted'}" onclick="ui.planSubTab='payments';render()">📅 Ödeme</button>
+      <button class="${sub === 'alerts' ? 'active' : 'muted'}" onclick="ui.planSubTab='alerts';render()">🎯 Alarm</button>
+      <button class="${sub === 'goals' ? 'active' : 'muted'}" onclick="ui.planSubTab='goals';render()">🏺 Hedef</button>
     </div>
-    ${sub === 'rentals' ? renderRentalsSection() : sub === 'payments' ? renderPaymentsSection() : renderPriceAlertsSection()}`;
+    ${sub === 'rentals' ? renderRentalsSection() : sub === 'payments' ? renderPaymentsSection() : sub === 'goals' ? renderGoalsSection() : renderPriceAlertsSection()}`;
 }
 
 // ============================================================================
@@ -1936,17 +1951,11 @@ function openDepositCompareModal() {
 function buildPrintableReportHtml() {
   const now = new Date();
   const tot = monthlyTotals(ui.reportMonth || now);
-  const depSum = depositPortfolioSummary();
-  const goldSum = goldPortfolioSummary();
-  const fxSum = fxPortfolioSummary();
-  const otherSum = otherAssetsSummary();
+  const snap = computeRealNetWorthSnapshot();
+  const { cashPos, cardDebt, depPrincipal, goldVal, fxVal, otherVal, openPay, openRec, grossAssets, totalDebts, realNetWorth } = snap;
   const cf = compute30DayCashflow();
-  let cashPos = 0, cardDebt = 0;
-  for (const a of state.accounts) { const b = accountBalance(a.id); if (b >= 0) cashPos += b; else cardDebt += Math.abs(b); }
-  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
-  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
-  const gross = cashPos + depSum.totalPrincipal + goldSum.totalValue + fxSum.totalValue + otherSum.totalValue;
-  const netWorth = gross + openRec - (cardDebt + openPay);
+  const nwHist = (state.netWorthHistory || []).slice(-6);
+  const goals = state.goals || [];
   const fm = v => fmtMoney(v, { forceShow: true });
 
   return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1966,20 +1975,20 @@ function buildPrintableReportHtml() {
   <div class="sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
 
   <div class="grid">
-    <div class="box"><div class="lbl">Brüt Varlıklar</div><div class="val">${fm(gross)}</div></div>
-    <div class="box"><div class="lbl">Toplam Borçlar</div><div class="val red">${fm(cardDebt + openPay)}</div></div>
-    <div class="box"><div class="lbl">Gerçek Net Servet</div><div class="val ${netWorth >= 0 ? 'g' : 'red'}">${fm(netWorth)}</div></div>
+    <div class="box"><div class="lbl">Brüt Varlıklar</div><div class="val">${fm(grossAssets)}</div></div>
+    <div class="box"><div class="lbl">Toplam Borçlar</div><div class="val red">${fm(totalDebts)}</div></div>
+    <div class="box"><div class="lbl">Gerçek Net Servet</div><div class="val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
   </div>
 
   <h2>1. Servet Dağılımı</h2>
   <table><tr><th>Kalem</th><th class="r">Tutar</th></tr>
     <tr><td>Kasa & Banka Hesapları</td><td class="r">${fm(cashPos)}</td></tr>
-    <tr><td>Vadeli Mevduat (Ana Para)</td><td class="r">${fm(depSum.totalPrincipal)}</td></tr>
-    <tr><td>Altın & Bilezik Portföyü</td><td class="r">${fm(goldSum.totalValue)}</td></tr>
-    <tr><td>Döviz Portföyü</td><td class="r">${fm(fxSum.totalValue)}</td></tr>
-    <tr><td>Sabit Varlıklar & Borsa / Fon</td><td class="r">${fm(otherSum.totalValue)}</td></tr>
+    <tr><td>Vadeli Mevduat (Ana Para)</td><td class="r">${fm(depPrincipal)}</td></tr>
+    <tr><td>Altın & Bilezik Portföyü</td><td class="r">${fm(goldVal)}</td></tr>
+    <tr><td>Döviz Portföyü</td><td class="r">${fm(fxVal)}</td></tr>
+    <tr><td>Sabit Varlıklar & Borsa / Fon</td><td class="r">${fm(otherVal)}</td></tr>
     <tr><td>+ Açık Alacaklarım</td><td class="r g">${fm(openRec)}</td></tr>
-    <tr><td>− Kredi Kartı & Borçlarım</td><td class="r red">−${fm(cardDebt + openPay)}</td></tr>
+    <tr><td>− Kredi Kartı & Borçlarım</td><td class="r red">−${fm(totalDebts)}</td></tr>
   </table>
 
   <h2>2. ${fmtMonthYear(ui.reportMonth || now)} Gelir / Gider & 30 Günlük Nakit Akışı</h2>
@@ -1989,6 +1998,12 @@ function buildPrintableReportHtml() {
     <tr><td>Seçili Ay Net Tasarruf</td><td class="r">${fm(tot.net)}</td></tr>
     <tr><td>Önümüzdeki 30 Gün Tahmini Kasa (Girecek ${fm(cf.inflow)} / Çıkacak ${fm(cf.outflow)})</td><td class="r"><strong>${fm(cf.projected)}</strong></td></tr>
   </table>
+
+  ${nwHist.length >= 2 ? `
+    <h2>Aylık Servet Gelişimi</h2>
+    <table><tr><th>Ay</th><th class="r">Brüt Varlık</th><th class="r">Borçlar</th><th class="r">Net Servet</th></tr>
+    ${nwHist.map(h => `<tr><td>${esc(h.month)}</td><td class="r">${fm(h.grossAssets)}</td><td class="r red">${fm(h.totalDebts)}</td><td class="r"><strong>${fm(h.netWorth)}</strong></td></tr>`).join('')}
+    </table>` : ''}
 
   ${state.deposits.filter(d => d.status !== 'closed').length ? `
     <h2>3. Aktif Vadeli Mevduatlar</h2>
@@ -2006,6 +2021,12 @@ function buildPrintableReportHtml() {
     <h2>5. Açık Borç & Alacaklar</h2>
     <table><tr><th>Kişi</th><th>Tür</th><th>Vade</th><th class="r">Kalan</th></tr>
     ${state.debts.filter(d => !d.isSettled).map(d => `<tr><td>${esc(d.personName)}</td><td>${d.direction === 'payable' ? 'Borcum' : 'Alacağım'}</td><td>${d.dueDate ? fmtDateShort(d.dueDate) : '—'}</td><td class="r">${fm(debtRemaining(d))}</td></tr>`).join('')}
+    </table>` : ''}
+
+  ${goals.length ? `
+    <h2>6. Birikim Hedefleri (Kumbara)</h2>
+    <table><tr><th>Hedef</th><th>Tarih</th><th class="r">Biriken</th><th class="r">Hedef</th><th class="r">İlerleme</th></tr>
+    ${goals.map(g => { const pct = g.targetAmount > 0 ? Math.min(100, Math.round((g.savedAmount / g.targetAmount) * 100)) : 100; return `<tr><td>${esc(g.icon || '🏺')} ${esc(g.title)}</td><td>${g.deadline ? fmtDateShort(g.deadline) : '—'}</td><td class="r g">${fm(g.savedAmount)}</td><td class="r">${fm(g.targetAmount)}</td><td class="r"><strong>%${pct}</strong></td></tr>`; }).join('')}
     </table>` : ''}
   </body></html>`;
 }
@@ -2025,6 +2046,257 @@ function exportPrintableReport() {
   } catch (e) {}
   downloadBlob('kasa_defterim_rapor_' + todayISO() + '.html', htmlDoc, 'text/html;charset=utf-8');
   toast('Rapor indirildi — açıp iPhone Paylaş → Yazdır ile PDF kaydedebilirsiniz.');
+}
+
+// ============================================================================
+// 15. BİRİKİM HEDEFLERİ / KUMBARA MODÜLÜ
+// ============================================================================
+const GOAL_ICONS = ['🏺', '🏠', '🚗', '✈️', '🛡️', '🎓', '💍', '💻', '🏖️', '📈'];
+
+function goalsSummary() {
+  const list = state.goals || [];
+  let totalSaved = 0, totalTarget = 0, completedCount = 0;
+  for (const g of list) {
+    const s = Math.max(0, Number(g.savedAmount) || 0);
+    const t = Math.max(0, Number(g.targetAmount) || 0);
+    totalSaved += s;
+    totalTarget += t;
+    if (t > 0 && s >= t) completedCount++;
+  }
+  const remaining = Math.max(0, totalTarget - totalSaved);
+  const pct = totalTarget > 0 ? Math.min(100, (totalSaved / totalTarget) * 100) : 0;
+  return { count: list.length, totalSaved, totalTarget, remaining, pct, completedCount };
+}
+
+function goalMonthlyNeeded(g) {
+  const rem = Math.max(0, (Number(g.targetAmount) || 0) - (Number(g.savedAmount) || 0));
+  if (!g.deadline || rem <= 0) return null;
+  const diffDays = daysUntil(g.deadline);
+  if (diffDays === null || diffDays <= 0) return null;
+  const monthsLeft = Math.max(1, Math.ceil(diffDays / 30));
+  return { monthsLeft, perMonth: rem / monthsLeft };
+}
+
+function renderGoalsSection() {
+  const sum = goalsSummary();
+  const list = state.goals || [];
+  return `
+    <section class="hero-goal">
+      <div class="hero-top">
+        <span style="opacity:.92;font-weight:700;">Birikim Hedefleri (Kumbara)</span>
+        <span class="hero-pill">${sum.count} hedef${sum.completedCount ? ' • ' + sum.completedCount + ' tamam' : ''}</span>
+      </div>
+      <div class="hero-amount">${fmtMoney(sum.totalSaved)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Toplam Hedef</div><div class="hero-stat-val">${fmtMoney(sum.totalTarget)}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Kalan Tutar (%${Math.round(sum.pct)})</div><div class="hero-stat-val" style="color:${sum.remaining === 0 && sum.count > 0 ? '#bbf7d0' : '#fde68a'};">${fmtMoney(sum.remaining)}</div></div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#7c3aed;" onclick="openGoalModal()">+ Yeni Hedef Ekle</button>
+      <button class="btn-primary full" style="background:#4f46e5;" onclick="exportGoalsCsv()">📄 CSV İndir</button>
+    </div>
+
+    <div class="col" style="gap:9px;">
+      <div class="row-between">
+        <h2 class="sec-title">Kumbaralarım</h2>
+        <span class="xs muted">İlerlemeyi adım adım takip et</span>
+      </div>
+      ${list.length ? list.map(g => {
+        const target = Math.max(0, Number(g.targetAmount) || 0);
+        const saved = Math.max(0, Number(g.savedAmount) || 0);
+        const rem = Math.max(0, target - saved);
+        const pct = target > 0 ? Math.min(100, Math.round((saved / target) * 100)) : 100;
+        const done = target > 0 && saved >= target;
+        const monthly = goalMonthlyNeeded(g);
+        const linkedAcc = g.accountId ? accById(g.accountId) : null;
+        return `
+          <div class="card card-pad col" style="gap:9px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openGoalModal('${g.id}')">
+                <div class="tx-badge" style="background:${done ? 'rgba(22,163,74,0.16)' : 'rgba(124,58,237,0.14)'};color:${done ? '#16a34a' : '#7c3aed'};font-size:19px;">${esc(g.icon || '🏺')}</div>
+                <div class="grow">
+                  <div class="bold truncate">${esc(g.title)}</div>
+                  <div class="xs muted truncate">
+                    ${done ? '✓ Hedefe ulaşıldı!' : ('Kalan: ' + fmtMoney(rem))}
+                    ${g.deadline ? (' • ' + fmtDateShort(g.deadline)) : ''}
+                    ${linkedAcc ? (' • ' + esc(linkedAcc.name)) : ''}
+                  </div>
+                </div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular ${done ? 'green' : ''}" style="${done ? '' : 'color:#7c3aed;'}">%${pct}</div>
+                <div class="xs muted tabular">${fmtMoney(saved)}</div>
+              </div>
+            </div>
+            <div class="progress" style="height:8px;"><div class="progress-fill" style="width:${pct}%;background:${done ? '#16a34a' : '#7c3aed'};"></div></div>
+            <div class="row-between xs muted">
+              <span>Biriken: <strong style="color:var(--fg);">${fmtMoney(saved)}</strong> / ${fmtMoney(target)}</span>
+              ${monthly ? `<span>Aylık ~<strong>${fmtMoney(monthly.perMonth)}</strong> (${monthly.monthsLeft} ay)</span>` : ''}
+            </div>
+            ${g.note ? `<div class="xs muted" style="font-style:italic;">${esc(g.note)}</div>` : ''}
+            <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+              <button class="chip" onclick="openGoalModal('${g.id}')">Düzenle</button>
+              <button class="btn-primary" style="padding:5px 12px;font-size:12px;background:#7c3aed;" onclick="openGoalDepositModal('${g.id}')">+ Para Ekle / Çek</button>
+            </div>
+          </div>`;
+      }).join('') : `
+        <div class="card empty">
+          <div class="bold">Henüz birikim hedefi eklenmedi</div>
+          <div class="xs muted" style="margin-top:4px;">Ev/araba peşinatı, tatil fonu veya acil durum kumbarası oluşturup her ay hedefinize ne kadar yaklaştığınızı takip edebilirsiniz.</div>
+        </div>`}
+    </div>`;
+}
+
+function openGoalModal(editId) {
+  const g = editId ? (state.goals || []).find(x => x.id === editId) : null;
+  const selIcon = g ? (g.icon || '🏺') : '🏺';
+  showModal(`
+    <form onsubmit="submitGoal(event,'${g ? g.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${g ? 'Hedefi Düzenle' : '🏺 Yeni Birikim Hedefi'}</h3>
+        <div class="row" style="gap:6px;">
+          ${g ? `<button type="button" class="btn-danger-soft" onclick="deleteGoal('${g.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-lbl">Simge</label>
+        <input type="hidden" id="goal-icon" value="${esc(selIcon)}" />
+        <div class="wrap" id="goal-icon-picker">
+          ${GOAL_ICONS.map(ic => `<button type="button" class="chip ${ic === selIcon ? 'active' : ''}" style="font-size:16px;padding:5px 9px;" onclick="selectGoalIcon(this,'${ic}')">${ic}</button>`).join('')}
+        </div>
+      </div>
+      <div><label class="field-lbl">Hedef Adı</label><input id="goal-title" required value="${esc(g ? g.title : '')}" placeholder="Örn: Araba Peşinatı, Tatil Fonu, Acil Fon" /></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Hedef Tutar (${state.settings.currency})</label><input id="goal-target" required type="text" inputmode="decimal" value="${g ? String(g.targetAmount).replace('.', ',') : ''}" placeholder="Örn: 250.000" /></div>
+        <div><label class="field-lbl">Mevcut Biriken (${state.settings.currency})</label><input id="goal-saved" type="text" inputmode="decimal" value="${g ? String(g.savedAmount || 0).replace('.', ',') : '0'}" placeholder="0" /></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Hedef Tarihi (isteğe bağlı)</label><input id="goal-deadline" type="date" value="${g && g.deadline ? g.deadline : ''}" /></div>
+        <div><label class="field-lbl">Varsayılan Kasa/Hesap</label><select id="goal-acc"><option value="">Seçilmedi</option>${state.accounts.map(a => `<option value="${a.id}" ${g && g.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+      </div>
+      <div><label class="field-lbl">Not</label><input id="goal-note" value="${esc(g ? g.note : '')}" placeholder="İsteğe bağlı açıklama" /></div>
+      <button type="submit" class="btn-primary full" style="background:#7c3aed;">Kaydet</button>
+    </form>`);
+}
+
+function selectGoalIcon(btn, icon) {
+  const inp = document.getElementById('goal-icon');
+  if (inp) inp.value = icon;
+  const wrap = document.getElementById('goal-icon-picker');
+  if (wrap) wrap.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+}
+
+function submitGoal(e, editId) {
+  e.preventDefault();
+  const title = document.getElementById('goal-title').value.trim();
+  const icon = (document.getElementById('goal-icon') && document.getElementById('goal-icon').value) || '🏺';
+  const targetAmount = parseAmount(document.getElementById('goal-target').value);
+  const savedAmount = Math.max(0, parseAmount(document.getElementById('goal-saved').value) || 0);
+  const deadline = document.getElementById('goal-deadline').value || '';
+  const accountId = document.getElementById('goal-acc').value || '';
+  const note = document.getElementById('goal-note').value.trim();
+  if (!title || !targetAmount || targetAmount <= 0) return toast('Hedef adı ve geçerli hedef tutarı girin.');
+  if (!Array.isArray(state.goals)) state.goals = [];
+  if (editId) {
+    const i = state.goals.findIndex(x => x.id === editId);
+    if (i >= 0) state.goals[i] = Object.assign({}, state.goals[i], { title, icon, targetAmount, savedAmount, deadline, accountId, note });
+  } else {
+    state.goals.unshift({ id: uid('goal'), title, icon, targetAmount, savedAmount, deadline, accountId, note });
+  }
+  saveState(); closeModal(); render(); toast('Birikim hedefi kaydedildi.');
+}
+
+function deleteGoal(id, confirmed) {
+  if (!confirmed) return openConfirmModal('Birikim Hedefini Sil', 'Bu birikim hedefi kalıcı olarak silinecek. Emin misiniz?', () => deleteGoal(id, true));
+  state.goals = (state.goals || []).filter(x => x.id !== id);
+  saveState(); closeModal(); render(); toast('Birikim hedefi silindi.');
+}
+
+function openGoalDepositModal(goalId) {
+  const g = (state.goals || []).find(x => x.id === goalId); if (!g) return;
+  const rem = Math.max(0, (Number(g.targetAmount) || 0) - (Number(g.savedAmount) || 0));
+  const defAccId = g.accountId || (state.accounts[0] && state.accounts[0].id) || '';
+  showModal(`
+    <form onsubmit="submitGoalDeposit(event,'${g.id}')" class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${esc(g.icon || '🏺')} ${esc(g.title)}</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="calc-preview">
+        <div class="row-between xs"><span class="muted">Mevcut Biriken:</span><span class="bold tabular">${fmtMoney(g.savedAmount)} / ${fmtMoney(g.targetAmount)}</span></div>
+        <div class="row-between xs"><span class="muted">Hedefe Kalan:</span><span class="bold tabular" style="color:#7c3aed;">${fmtMoney(rem)}</span></div>
+      </div>
+      <div>
+        <label class="field-lbl">İşlem Yönü</label>
+        <select id="gd-mode">
+          <option value="add">+ Kumbaraya Para Ekle</option>
+          <option value="withdraw">− Kumbaradan Para Çek</option>
+        </select>
+      </div>
+      <div><label class="field-lbl">Tutar (${state.settings.currency})</label><input id="gd-amt" required type="text" inputmode="decimal" placeholder="Örn: 5.000" style="font-size:20px;font-weight:800;" /></div>
+      <label class="row xs" style="gap:8px;padding:4px 2px;"><input id="gd-reflect" type="checkbox" ${g.accountId ? 'checked' : ''} /><span>Bağlı hesaba gider / gelir işlemi olarak yansıt</span></label>
+      <div class="grid-2">
+        <div><label class="field-lbl">Hesap</label><select id="gd-acc">${state.accounts.map(a => `<option value="${a.id}" ${a.id === defAccId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+        <div><label class="field-lbl">Tarih</label><input id="gd-date" type="date" value="${todayISO()}" /></div>
+      </div>
+      <div><label class="field-lbl">Not</label><input id="gd-note" type="text" placeholder="İsteğe bağlı" /></div>
+      <button type="submit" class="btn-primary full" style="background:#7c3aed;">✓ Uygula</button>
+    </form>`);
+}
+
+function submitGoalDeposit(e, goalId) {
+  e.preventDefault();
+  const g = (state.goals || []).find(x => x.id === goalId); if (!g) return;
+  const mode = document.getElementById('gd-mode').value;
+  const amount = parseAmount(document.getElementById('gd-amt').value);
+  if (!amount || amount <= 0) return toast('Geçerli bir tutar girin.');
+  if (mode === 'withdraw' && amount > (Number(g.savedAmount) || 0)) {
+    return toast('Kumbaradaki mevcut birikimden fazla tutar çekilemez.');
+  }
+  const reflect = document.getElementById('gd-reflect').checked;
+  const accountId = document.getElementById('gd-acc').value;
+  const date = document.getElementById('gd-date').value || todayISO();
+  const note = document.getElementById('gd-note').value.trim();
+
+  if (mode === 'add') {
+    g.savedAmount = Number(((Number(g.savedAmount) || 0) + amount).toFixed(2));
+    if (reflect && accountId) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'expense', amount, accountId, toAccountId: null,
+        categoryId: 'c_other_ex', title: 'Birikim Hedefi: ' + g.title, note, date
+      });
+    }
+    const reached = g.targetAmount > 0 && g.savedAmount >= g.targetAmount;
+    saveState(); closeModal(); render();
+    toast(reached ? `🎉 Tebrikler! "${g.title}" hedefine ulaşıldı!` : `${fmtMoney(amount, { forceShow: true })} kumbaraya eklendi.`);
+  } else {
+    g.savedAmount = Math.max(0, Number(((Number(g.savedAmount) || 0) - amount).toFixed(2)));
+    if (reflect && accountId) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'income', amount, accountId, toAccountId: null,
+        categoryId: 'c_other_in', title: 'Birikim Çekimi: ' + g.title, note, date
+      });
+    }
+    saveState(); closeModal(); render();
+    toast(`${fmtMoney(amount, { forceShow: true })} kumbaradan çekildi.`);
+  }
+}
+
+function exportGoalsCsv() {
+  const list = state.goals || [];
+  if (!list.length) return toast('Dışa aktarılacak birikim hedefi yok.');
+  const rows = [['Hedef', 'Hedef Tutar', 'Biriken', 'Kalan', 'İlerleme (%)', 'Hedef Tarih', 'Not']];
+  for (const g of list) {
+    const rem = Math.max(0, (Number(g.targetAmount) || 0) - (Number(g.savedAmount) || 0));
+    const pct = g.targetAmount > 0 ? Math.min(100, (g.savedAmount / g.targetAmount) * 100) : 100;
+    rows.push([g.title, g.targetAmount.toFixed(2), g.savedAmount.toFixed(2), rem.toFixed(2), pct.toFixed(1), g.deadline || '', g.note || '']);
+  }
+  const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
+  downloadBlob('kasa_defterim_hedefler_' + todayISO() + '.csv', csv, 'text/csv;charset=utf-8');
+  toast('Birikim hedefleri CSV olarak indirildi.');
 }
 
 // Boot app once both app.js and modules.js have loaded
