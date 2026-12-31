@@ -157,6 +157,18 @@ function renderDepositsSection() {
       <button class="btn-primary full" onclick="exportAllDepositsCalendar()">🔔 Tümünü iPhone'a Aktar</button>
     </div>
 
+    ${(() => {
+      const iSum = computeInterestIncomeSummary(new Date().getFullYear() + '-01-01', new Date().getFullYear() + '-12-31');
+      return `
+        <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(22,163,74,0.34);" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_interest_in',keyword:''})">
+          <div class="grow">
+            <div class="xs bold green">💰 ${new Date().getFullYear()} Faiz Geliri Özeti</div>
+            <div class="xs muted" style="margin-top:2px;">Gerçekleşen: <strong class="green">${fmtMoney(iSum.realizedTotal)}</strong>${iSum.compoundInterest > 0 ? ' (Bileşik: ' + fmtMoney(iSum.compoundInterest) + ')' : ''} • Aktif Beklenen: <strong>${fmtMoney(iSum.pendingActiveInterest)}</strong></div>
+          </div>
+          <span class="xs bold green" style="flex-shrink:0;">Rapor ›</span>
+        </button>`;
+    })()}
+
     <button class="card card-pad row-between" style="text-align:left;width:100%;border-color:rgba(67,56,202,0.32);" onclick="openDepositCompareModal()">
       <div>
         <div class="xs bold indigo">⚖️ Bileşik Faiz & Vade Kıyaslama Aracı</div>
@@ -457,17 +469,22 @@ function submitDepositSettle(e, depId) {
   const action = document.getElementById('ds-action').value;
   const accId = document.getElementById('ds-acc').value;
   const today = todayISO();
+  const netInt = Number(m.netInterest.toFixed(2));
+  const princ = Number(m.principal.toFixed(2));
 
   if (action === 'renew_compound' || action === 'renew_principal') {
     dep.status = 'closed';
+    dep.closedAt = today;
+    dep.earnedInterest = netInt;
+    dep.settleMode = action;
     const newStart = m.maturityDate >= today ? m.maturityDate : today;
     const newEnd = addDaysISO(newStart, m.termDays);
-    const nextPrincipal = action === 'renew_compound' ? Number(m.maturityTotal.toFixed(2)) : m.principal;
-    if (action === 'renew_principal' && accId && m.netInterest > 0) {
+    const nextPrincipal = action === 'renew_compound' ? Number(m.maturityTotal.toFixed(2)) : princ;
+    if (action === 'renew_principal' && accId && netInt > 0) {
       state.transactions.unshift({
-        id: uid('tx'), type: 'income', amount: Number(m.netInterest.toFixed(2)),
-        accountId: accId, toAccountId: null, categoryId: 'c_extra',
-        title: 'Faiz Getirisi: ' + dep.bankName, note: m.termDays + ' günlük net faiz', date: today
+        id: uid('tx'), type: 'income', amount: netInt,
+        accountId: accId, toAccountId: null, categoryId: 'c_interest_in',
+        title: 'Faiz Getirisi: ' + dep.bankName, note: m.termDays + ' günlük net faiz (%' + m.annualRate + ')', date: today
       });
     }
     state.deposits.unshift({
@@ -483,17 +500,30 @@ function submitDepositSettle(e, depId) {
   }
 
   dep.status = 'closed';
-  const creditAmt = action === 'close_total' ? Number(m.maturityTotal.toFixed(2)) : Number(m.netInterest.toFixed(2));
-  if (accId && creditAmt > 0) {
-    state.transactions.unshift({
-      id: uid('tx'), type: 'income', amount: creditAmt,
-      accountId: accId, toAccountId: null, categoryId: 'c_extra',
-      title: (action === 'close_total' ? 'Vadeli Dönüşü: ' : 'Faiz Getirisi: ') + dep.bankName,
-      note: `Ana: ${fmtMoney(m.principal, { forceShow: true })} • Net Faiz: ${fmtMoney(m.netInterest, { forceShow: true })}`,
-      date: today
-    });
+  dep.closedAt = today;
+  dep.earnedInterest = netInt;
+  dep.settleMode = action;
+  if (accId) {
+    if (action === 'close_total' && princ > 0) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'income', amount: princ,
+        accountId: accId, toAccountId: null, categoryId: 'c_other_in',
+        title: 'Vadeli Ana Para Dönüşü: ' + dep.bankName,
+        note: 'Ana para iadesi • ' + m.termDays + ' gün',
+        date: today
+      });
+    }
+    if (netInt > 0) {
+      state.transactions.unshift({
+        id: uid('tx'), type: 'income', amount: netInt,
+        accountId: accId, toAccountId: null, categoryId: 'c_interest_in',
+        title: 'Faiz Getirisi: ' + dep.bankName,
+        note: `Ana: ${fmtMoney(princ, { forceShow: true })} • %${m.annualRate} (${m.termDays} gün)`,
+        date: today
+      });
+    }
   }
-  saveState(); closeModal(); render(); toast('Vadeli mevduat kapatıldı ve kasaya işlendi.');
+  saveState(); closeModal(); render(); toast('Vadeli mevduat kapatıldı ve faiz geliri işlendi.');
 }
 
 // ============================================================================
@@ -1189,10 +1219,10 @@ function estimateAnnualRentalsByType(year, mode) {
   let res = 0, comNet = 0;
   if (mode === 'actual') {
     const yPref = String(year) + '-';
-    const comNames = new Set(state.rentals.filter(r => r.propertyType === 'commercial').map(r => ('Kira Geliri: ' + r.propertyName).toLowerCase()));
+    const comNames = new Set(state.rentals.filter(r => r.propertyType === 'commercial').map(r => trLower('Kira Geliri: ' + r.propertyName)));
     for (const tx of state.transactions) {
       if (tx.type === 'income' && tx.categoryId === 'c_rent_in' && tx.date.startsWith(yPref)) {
-        if (comNames.has((tx.title || '').toLowerCase())) comNet += tx.amount;
+        if (comNames.has(trLower(tx.title || ''))) comNet += tx.amount;
         else res += tx.amount;
       }
     }
@@ -2297,6 +2327,331 @@ function exportGoalsCsv() {
   const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
   downloadBlob('kasa_defterim_hedefler_' + todayISO() + '.csv', csv, 'text/csv;charset=utf-8');
   toast('Birikim hedefleri CSV olarak indirildi.');
+}
+
+// ============================================================================
+// 16. DETAYLI KATEGORİ, KELİME, TARİH ARALIĞI & FAİZ GELİRİ RAPOR MOTORU
+// ============================================================================
+function getQueryDateBounds(preset, customFrom, customTo) {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth();
+  const pad = n => String(n).padStart(2, '0');
+  const today = todayISO();
+  if (preset === 'this_month') {
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    return { from: `${y}-${pad(m + 1)}-01`, to: `${y}-${pad(m + 1)}-${pad(lastDay)}` };
+  }
+  if (preset === 'last_3m') {
+    const s = new Date(y, m - 2, 1);
+    return { from: `${s.getFullYear()}-${pad(s.getMonth() + 1)}-01`, to: today };
+  }
+  if (preset === 'last_6m') {
+    const s = new Date(y, m - 5, 1);
+    return { from: `${s.getFullYear()}-${pad(s.getMonth() + 1)}-01`, to: today };
+  }
+  if (preset === 'this_year') return { from: `${y}-01-01`, to: `${y}-12-31` };
+  if (preset === 'last_year') return { from: `${y - 1}-01-01`, to: `${y - 1}-12-31` };
+  if (preset === 'all') return { from: '', to: '' };
+  return { from: customFrom || '', to: customTo || '' };
+}
+
+function isInterestIncomeTx(tx) {
+  if (!tx || tx.type !== 'income') return false;
+  if (tx.categoryId === 'c_interest_in') return true;
+  const t = trLower(tx.title || '');
+  return t.includes('faiz getirisi') || t.includes('faiz geliri');
+}
+
+function computeInterestIncomeSummary(fromISO, toISO) {
+  let cashInterest = 0, cashCount = 0;
+  for (const tx of state.transactions) {
+    if (!isInterestIncomeTx(tx)) continue;
+    const d = (tx.date || '').slice(0, 10);
+    if (fromISO && d < fromISO) continue;
+    if (toISO && d > toISO) continue;
+    cashInterest += Number(tx.amount) || 0;
+    cashCount++;
+  }
+  let compoundInterest = 0, compoundCount = 0;
+  let pendingActiveInterest = 0, activeCount = 0;
+  for (const dep of (state.deposits || [])) {
+    const m = depositMetrics(dep);
+    if (dep.status === 'closed') {
+      if (dep.settleMode === 'renew_compound') {
+        const d = (dep.closedAt || m.maturityDate || '').slice(0, 10);
+        if (fromISO && d && d < fromISO) continue;
+        if (toISO && d && d > toISO) continue;
+        compoundInterest += Number(dep.earnedInterest != null ? dep.earnedInterest : m.netInterest) || 0;
+        compoundCount++;
+      }
+    } else {
+      pendingActiveInterest += m.netInterest;
+      activeCount++;
+    }
+  }
+  return {
+    cashInterest, cashCount,
+    compoundInterest, compoundCount,
+    realizedTotal: cashInterest + compoundInterest,
+    pendingActiveInterest, activeCount
+  };
+}
+
+function runAnalyticsQuery() {
+  const from = ui.queryFrom || '';
+  const to = ui.queryTo || '';
+  const type = ui.queryType || 'all';
+  const catId = ui.queryCatId || 'all';
+  const accId = ui.queryAccId || 'all';
+  const kw = trLower((ui.queryKeyword || '').trim());
+  const isInterestQuery = catId === 'c_interest_in' || (kw && kw.includes('faiz'));
+
+  const items = state.transactions.filter(tx => {
+    const d = (tx.date || '').slice(0, 10);
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    if (type !== 'all' && tx.type !== type) return false;
+    if (catId !== 'all') {
+      if (catId === 'c_interest_in') {
+        if (!isInterestIncomeTx(tx)) return false;
+      } else if (tx.categoryId !== catId) return false;
+    }
+    if (accId !== 'all' && tx.accountId !== accId && tx.toAccountId !== accId) return false;
+    if (kw) {
+      const catName = trLower(catById(tx.categoryId)?.name || '');
+      const accName = trLower(accById(tx.accountId)?.name || '');
+      const toAccName = trLower(accById(tx.toAccountId)?.name || '');
+      return trLower(tx.title).includes(kw) || trLower(tx.note || '').includes(kw) || catName.includes(kw) || accName.includes(kw) || toAccName.includes(kw);
+    }
+    return true;
+  }).sort((a, b) => b.date.localeCompare(a.date));
+
+  let income = 0, expense = 0, transfer = 0, totalAbs = 0;
+  let maxTx = null;
+  const monthMap = {};
+  for (const tx of items) {
+    const amt = Number(tx.amount) || 0;
+    totalAbs += amt;
+    if (tx.type === 'income') income += amt;
+    else if (tx.type === 'expense') expense += amt;
+    else transfer += amt;
+    if (!maxTx || amt > maxTx.amount) maxTx = tx;
+    const mk = (tx.date || '').slice(0, 7);
+    if (!monthMap[mk]) monthMap[mk] = { month: mk, amount: 0, income: 0, expense: 0, count: 0 };
+    monthMap[mk].amount += amt;
+    if (tx.type === 'income') monthMap[mk].income += amt;
+    else if (tx.type === 'expense') monthMap[mk].expense += amt;
+    monthMap[mk].count++;
+  }
+  const byMonth = Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month));
+  const count = items.length;
+  const avgPerTx = count > 0 ? totalAbs / count : 0;
+  const avgPerMonth = byMonth.length > 0 ? totalAbs / byMonth.length : 0;
+  const interestSummary = isInterestQuery ? computeInterestIncomeSummary(from, to) : null;
+
+  return { items, income, expense, transfer, net: income - expense, totalAbs, count, avgPerTx, avgPerMonth, maxTx, byMonth, interestSummary, isInterestQuery };
+}
+
+function buildAnalyticsResultsHtml() {
+  const res = runAnalyticsQuery();
+  const maxMonthAmt = res.byMonth.reduce((m, x) => Math.max(m, x.amount), 0) || 1;
+  const primaryTotal = ui.queryType === 'income' ? res.income : ui.queryType === 'expense' ? res.expense : ui.queryType === 'transfer' ? res.transfer : (res.expense > 0 && res.income === 0 ? res.expense : res.income > 0 && res.expense === 0 ? res.income : res.totalAbs);
+  const primaryColor = ui.queryType === 'income' || (res.income > 0 && res.expense === 0) ? '#16a34a' : (ui.queryType === 'expense' || (res.expense > 0 && res.income === 0) ? '#dc2626' : '#0f6b5b');
+
+  return `
+    ${res.interestSummary ? `
+      <div class="alert-box alert-blue col" style="gap:5px;">
+        <div class="xs extrabold indigo">🏦 Vadeli Mevduat & Faiz Geliri Toplamı</div>
+        <div class="row-between xs"><span class="muted">Kasaya Yatan Faiz (${res.interestSummary.cashCount} kayıt):</span><span class="bold green tabular">${fmtMoney(res.interestSummary.cashInterest)}</span></div>
+        <div class="row-between xs"><span class="muted">Bileşik Yenilenen Faiz (${res.interestSummary.compoundCount} vade):</span><span class="bold indigo tabular">${fmtMoney(res.interestSummary.compoundInterest)}</span></div>
+        <div class="row-between xs" style="border-top:1px solid rgba(37,99,235,0.22);padding-top:5px;"><span class="bold">Toplam Gerçekleşen Faiz:</span><span class="extrabold green tabular">${fmtMoney(res.interestSummary.realizedTotal)}</span></div>
+        ${res.interestSummary.pendingActiveInterest > 0 ? `<div class="row-between xs"><span class="muted">Aktif Mevduattan Beklenen (${res.interestSummary.activeCount} aktif):</span><span class="bold tabular">${fmtMoney(res.interestSummary.pendingActiveInterest)}</span></div>` : ''}
+      </div>` : ''}
+
+    <div class="calc-preview col" style="gap:8px;">
+      <div class="row-between">
+        <span class="xs muted bold">Sorgu Sonucu (${res.count} işlem)</span>
+        <span class="extrabold tabular" style="font-size:18px;color:${primaryColor};">${fmtMoney(primaryTotal)}</span>
+      </div>
+      ${(res.income > 0 && res.expense > 0) ? `
+        <div class="grid-3 xs" style="text-align:center;border-top:1px solid var(--card-bd);padding-top:7px;">
+          <div><div class="muted">Gelir</div><div class="bold green tabular">${fmtMoney(res.income)}</div></div>
+          <div><div class="muted">Gider</div><div class="bold red tabular">${fmtMoney(res.expense)}</div></div>
+          <div><div class="muted">Net</div><div class="bold tabular ${res.net >= 0 ? 'green' : 'red'}">${fmtMoney(res.net, { showPlus: true })}</div></div>
+        </div>` : ''}
+      ${res.count > 0 ? `
+        <div class="grid-2 xs" style="border-top:1px solid var(--card-bd);padding-top:7px;">
+          <div><span class="muted">İşlem Ort.:</span> <strong class="tabular">${fmtMoney(res.avgPerTx)}</strong></div>
+          <div style="text-align:right;"><span class="muted">Aylık Ort.:</span> <strong class="tabular">${fmtMoney(res.avgPerMonth)}</strong></div>
+        </div>
+        ${res.maxTx ? `<div class="xs muted">En yüksek: <strong style="color:var(--fg);">${esc(res.maxTx.title)}</strong> (${fmtMoney(res.maxTx.amount)} • ${fmtDateShort(res.maxTx.date)})</div>` : ''}` : ''}
+    </div>
+
+    ${res.byMonth.length ? `
+      <div class="col" style="gap:6px;">
+        <div class="row-between">
+          <span class="xs bold">Aylık Dağılım (${res.byMonth.length} ay)</span>
+          <button type="button" class="btn-link" onclick="exportFilteredQueryCsv()">📄 CSV İndir</button>
+        </div>
+        <div class="col" style="gap:6px;max-height:190px;overflow-y:auto;">
+          ${res.byMonth.map(row => {
+            const p = row.month.split('-');
+            const mLbl = (SHORT_MONTHS_TR[Number(p[1]) - 1] || p[1]) + ' ' + p[0];
+            const pct = Math.max(4, Math.round((row.amount / maxMonthAmt) * 100));
+            return `
+              <div class="col" style="gap:3px;">
+                <div class="row-between xs">
+                  <span class="bold">${mLbl} <span class="muted">(${row.count}x)</span></span>
+                  <span class="bold tabular">${fmtMoney(row.amount)}</span>
+                </div>
+                <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${pct}%;background:${primaryColor};"></div></div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+
+    <div class="col" style="gap:6px;">
+      <div class="row-between">
+        <span class="xs bold">Eşleşen İşlemler${res.count > 40 ? ' (son 40)' : ''}</span>
+        ${res.count > 0 ? `<span class="xs muted">Düzenlemek için dokunun</span>` : ''}
+      </div>
+      <div class="card divide" style="max-height:240px;overflow-y:auto;">
+        ${res.items.length ? res.items.slice(0, 40).map(tx => renderTxRow(tx, true)).join('') : '<div class="empty xs muted">Bu tarih aralığı ve kriterlerde işlem bulunamadı.</div>'}
+      </div>
+    </div>`;
+}
+
+function updateAnalyticsQueryResults() {
+  const el = document.getElementById('aq-results');
+  if (el) el.innerHTML = buildAnalyticsResultsHtml();
+}
+
+function applyAnalyticsPreset(preset) {
+  ui.queryPreset = preset;
+  const b = getQueryDateBounds(preset, ui.queryFrom, ui.queryTo);
+  ui.queryFrom = b.from;
+  ui.queryTo = b.to;
+  openAnalyticsQueryModal();
+}
+
+function onAnalyticsFilterChange() {
+  const f = document.getElementById('aq-from');
+  const t = document.getElementById('aq-to');
+  const ty = document.getElementById('aq-type');
+  const ca = document.getElementById('aq-cat');
+  const ac = document.getElementById('aq-acc');
+  const kw = document.getElementById('aq-kw');
+  if (f && (f.value !== ui.queryFrom)) { ui.queryFrom = f.value; ui.queryPreset = 'custom'; }
+  if (t && (t.value !== ui.queryTo)) { ui.queryTo = t.value; ui.queryPreset = 'custom'; }
+  if (ty) ui.queryType = ty.value;
+  if (ca) ui.queryCatId = ca.value;
+  if (ac) ui.queryAccId = ac.value;
+  if (kw) ui.queryKeyword = kw.value;
+  updateAnalyticsQueryResults();
+}
+
+function openAnalyticsQueryModal(opts) {
+  if (opts && typeof opts === 'object') {
+    if (opts.preset) {
+      ui.queryPreset = opts.preset;
+      const b = getQueryDateBounds(opts.preset, opts.from, opts.to);
+      ui.queryFrom = b.from;
+      ui.queryTo = b.to;
+    } else if (!ui.queryFrom && !ui.queryTo && ui.queryPreset !== 'all') {
+      const b = getQueryDateBounds(ui.queryPreset || 'this_year');
+      ui.queryFrom = b.from;
+      ui.queryTo = b.to;
+    }
+    if (opts.type !== undefined) ui.queryType = opts.type;
+    if (opts.catId !== undefined) ui.queryCatId = opts.catId;
+    if (opts.accId !== undefined) ui.queryAccId = opts.accId;
+    if (opts.keyword !== undefined) ui.queryKeyword = opts.keyword;
+  } else if (!ui.queryFrom && !ui.queryTo && ui.queryPreset !== 'all') {
+    const b = getQueryDateBounds(ui.queryPreset || 'this_year');
+    ui.queryFrom = b.from;
+    ui.queryTo = b.to;
+  }
+
+  const expCats = state.categories.filter(c => c.type === 'expense');
+  const incCats = state.categories.filter(c => c.type === 'income');
+
+  showModal(`
+    <div class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">🔍 Detaylı Kategori & Kelime Raporu</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+
+      <div class="wrap">
+        ${[
+          ['this_month', 'Bu Ay'],
+          ['last_3m', '3 Ay'],
+          ['last_6m', '6 Ay'],
+          ['this_year', 'Bu Yıl'],
+          ['last_year', 'Geçen Yıl'],
+          ['all', 'Tümü']
+        ].map(([k, l]) => `<button type="button" class="chip ${ui.queryPreset === k ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px;" onclick="applyAnalyticsPreset('${k}')">${l}</button>`).join('')}
+      </div>
+
+      <div class="grid-2">
+        <div><label class="field-lbl">Başlangıç Tarihi</label><input id="aq-from" type="date" value="${esc(ui.queryFrom)}" onchange="onAnalyticsFilterChange()" /></div>
+        <div><label class="field-lbl">Bitiş Tarihi</label><input id="aq-to" type="date" value="${esc(ui.queryTo)}" onchange="onAnalyticsFilterChange()" /></div>
+      </div>
+
+      <div>
+        <label class="field-lbl">Kelime / Açıklama Ara (örn: benzin, shell, elektrik, faiz)</label>
+        <input id="aq-kw" type="search" value="${esc(ui.queryKeyword)}" oninput="onAnalyticsFilterChange()" placeholder="İsteğe bağlı kelime yazın..." />
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Kategori</label>
+          <select id="aq-cat" onchange="onAnalyticsFilterChange()">
+            <option value="all" ${ui.queryCatId === 'all' ? 'selected' : ''}>Tüm Kategoriler</option>
+            <optgroup label="Giderler">
+              ${expCats.map(c => `<option value="${c.id}" ${ui.queryCatId === c.id ? 'selected' : ''}>↓ ${esc(c.name)}</option>`).join('')}
+            </optgroup>
+            <optgroup label="Gelirler">
+              ${incCats.map(c => `<option value="${c.id}" ${ui.queryCatId === c.id ? 'selected' : ''}>↑ ${esc(c.name)}</option>`).join('')}
+            </optgroup>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Tür</label>
+          <select id="aq-type" onchange="onAnalyticsFilterChange()">
+            <option value="all" ${ui.queryType === 'all' ? 'selected' : ''}>Tümü</option>
+            <option value="expense" ${ui.queryType === 'expense' ? 'selected' : ''}>Sadece Gider</option>
+            <option value="income" ${ui.queryType === 'income' ? 'selected' : ''}>Sadece Gelir</option>
+            <option value="transfer" ${ui.queryType === 'transfer' ? 'selected' : ''}>Transfer</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="field-lbl">Hesap / Kart</label>
+        <select id="aq-acc" onchange="onAnalyticsFilterChange()">
+          <option value="all" ${ui.queryAccId === 'all' ? 'selected' : ''}>Tüm Hesaplar</option>
+          ${state.accounts.map(a => `<option value="${a.id}" ${ui.queryAccId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+        </select>
+      </div>
+
+      <div id="aq-results" class="col" style="gap:10px;">${buildAnalyticsResultsHtml()}</div>
+    </div>`);
+}
+
+function exportFilteredQueryCsv() {
+  const res = runAnalyticsQuery();
+  if (!res.items.length) return toast('Dışa aktarılacak eşleşen işlem yok.');
+  const rows = [['Tarih', 'Tür', 'Başlık', 'Kategori', 'Hesap', 'Tutar', 'Not']];
+  for (const tx of res.items) {
+    const tLbl = tx.type === 'income' ? 'Gelir' : tx.type === 'expense' ? 'Gider' : 'Transfer';
+    const cat = catById(tx.categoryId)?.name || '';
+    const acc = accById(tx.accountId)?.name || '';
+    rows.push([tx.date.slice(0, 10), tLbl, tx.title, cat, acc, (tx.type === 'expense' ? -tx.amount : tx.amount).toFixed(2), tx.note || '']);
+  }
+  const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
+  downloadBlob('kasa_defterim_sorgu_' + todayISO() + '.csv', csv, 'text/csv;charset=utf-8');
+  toast(`Sorgu sonucu (${res.items.length} işlem) CSV olarak indirildi.`);
 }
 
 // Boot app once both app.js and modules.js have loaded

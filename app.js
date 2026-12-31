@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v4.3';
+const APP_VERSION = 'v4.4';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -12,6 +12,7 @@ const DEFAULT_CATEGORIES = [
   { id: 'c_extra', name: 'Ek Gelir', type: 'income', color: '#0891b2', isDefault: true },
   { id: 'c_trade', name: 'Ticaret / Satış', type: 'income', color: '#0f6b5b', isDefault: true },
   { id: 'c_rent_in', name: 'Kira Geliri', type: 'income', color: '#4f46e5', isDefault: true },
+  { id: 'c_interest_in', name: 'Faiz Geliri', type: 'income', color: '#4338ca', isDefault: true },
   { id: 'c_collect', name: 'Alacak Tahsilatı', type: 'income', color: '#059669', isDefault: true },
   { id: 'c_other_in', name: 'Diğer Gelir', type: 'income', color: '#64748b', isDefault: true },
   { id: 'c_market', name: 'Market & Gıda', type: 'expense', color: '#ea580c', isDefault: true },
@@ -64,7 +65,14 @@ function normalizeState(p) {
   p = p || {};
   const defaultCatIds = new Set(DEFAULT_CATEGORIES.map(c => c.id));
   const rawAccounts = (Array.isArray(p.accounts) && p.accounts.length) ? p.accounts : clone(DEFAULT_ACCOUNTS);
-  const rawCats = (Array.isArray(p.categories) && p.categories.length) ? p.categories : clone(DEFAULT_CATEGORIES);
+  const rawCats = (Array.isArray(p.categories) && p.categories.length) ? p.categories.slice() : clone(DEFAULT_CATEGORIES);
+  // Ensure Faiz Geliri default category exists for upgraded v1-v4.3 users
+  if (!rawCats.some(c => c && c.id === 'c_interest_in')) {
+    const rentIdx = rawCats.findIndex(c => c && c.id === 'c_rent_in');
+    const intCat = { id: 'c_interest_in', name: 'Faiz Geliri', type: 'income', color: '#4338ca', isDefault: true };
+    if (rentIdx >= 0) rawCats.splice(rentIdx + 1, 0, intCat);
+    else rawCats.unshift(intCat);
+  }
   const defRemind = (p.settings && Array.isArray(p.settings.defaultRemindDays) && p.settings.defaultRemindDays.length)
     ? p.settings.defaultRemindDays.map(Number)
     : [3, 0];
@@ -145,12 +153,20 @@ let ui = {
   txAllTime: false,
   txTypeFilter: 'all',
   txAccountFilter: 'all',
+  txCategoryFilter: 'all',
   txSearch: '',
   debtTab: 'payable',
   debtSearch: '',
   rentalYear: new Date().getFullYear(),
   reportMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-  reportChartType: 'expense'
+  reportChartType: 'expense',
+  queryPreset: 'this_year',
+  queryFrom: new Date().getFullYear() + '-01-01',
+  queryTo: '',
+  queryType: 'all',
+  queryCatId: 'all',
+  queryAccId: 'all',
+  queryKeyword: ''
 };
 
 function saveState() {
@@ -171,6 +187,10 @@ function todayISO() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function trLower(s) {
+  const str = String(s == null ? '' : s);
+  try { return str.toLocaleLowerCase('tr-TR'); } catch (e) { return str.toLowerCase(); }
+}
 function parseAmount(v) {
   let s = String(v == null ? '' : v).trim().replace(/\s/g, '');
   if (!s) return NaN;
@@ -1013,7 +1033,7 @@ function renderHome() {
     </section>`;
 }
 
-// ---- Transactions Screen (Focus-Safe Search + All-Time Mode!) ----
+// ---- Transactions Screen (Focus-Safe Search + All-Time Mode + Category Filter + Live Totals!) ----
 function shiftTxMonth(d) {
   ui.txAllTime = false;
   ui.txMonth = new Date(ui.txMonth.getFullYear(), ui.txMonth.getMonth() + d, 1);
@@ -1025,24 +1045,44 @@ function toggleTxAllTime() {
 }
 function onTxSearchInput(val) {
   ui.txSearch = val;
+  const sumEl = document.getElementById('tx-summary-bar');
+  if (sumEl) sumEl.innerHTML = buildTxSummaryHtml();
   const el = document.getElementById('tx-list-container');
   if (el) el.innerHTML = buildTxListHtml();
 }
 function getFilteredTransactions() {
   const pref = monthPrefix(ui.txMonth);
-  const q = ui.txSearch.trim().toLowerCase();
+  const q = trLower(ui.txSearch.trim());
   return state.transactions.filter(tx => {
     if (!ui.txAllTime && !tx.date.startsWith(pref)) return false;
     if (ui.txTypeFilter !== 'all' && tx.type !== ui.txTypeFilter) return false;
+    if (ui.txCategoryFilter !== 'all' && tx.categoryId !== ui.txCategoryFilter) return false;
     if (ui.txAccountFilter !== 'all' && tx.accountId !== ui.txAccountFilter && tx.toAccountId !== ui.txAccountFilter) return false;
     if (q) {
-      const cat = (catById(tx.categoryId)?.name || '').toLowerCase();
-      const acc = (accById(tx.accountId)?.name || '').toLowerCase();
-      const toAcc = (accById(tx.toAccountId)?.name || '').toLowerCase();
-      return tx.title.toLowerCase().includes(q) || (tx.note || '').toLowerCase().includes(q) || cat.includes(q) || acc.includes(q) || toAcc.includes(q);
+      const cat = trLower(catById(tx.categoryId)?.name || '');
+      const acc = trLower(accById(tx.accountId)?.name || '');
+      const toAcc = trLower(accById(tx.toAccountId)?.name || '');
+      return trLower(tx.title).includes(q) || trLower(tx.note || '').includes(q) || cat.includes(q) || acc.includes(q) || toAcc.includes(q);
     }
     return true;
   }).sort((a, b) => b.date.localeCompare(a.date));
+}
+function buildTxSummaryHtml() {
+  const filtered = getFilteredTransactions();
+  let income = 0, expense = 0;
+  for (const tx of filtered) {
+    if (tx.type === 'income') income += tx.amount;
+    else if (tx.type === 'expense') expense += tx.amount;
+  }
+  const net = income - expense;
+  const hasFilter = ui.txAllTime || ui.txSearch.trim() || ui.txTypeFilter !== 'all' || ui.txCategoryFilter !== 'all' || ui.txAccountFilter !== 'all';
+  return `
+    <div class="grid-3" style="text-align:center;">
+      <div><div class="xs muted">Gelir</div><div class="xs extrabold green tabular">${fmtMoney(income)}</div></div>
+      <div><div class="xs muted">Gider</div><div class="xs extrabold red tabular">${fmtMoney(expense)}</div></div>
+      <div><div class="xs muted">Net</div><div class="xs extrabold tabular ${net >= 0 ? 'green' : 'red'}">${fmtMoney(net, { showPlus: true })}</div></div>
+    </div>
+    ${hasFilter ? `<div class="xs muted" style="text-align:center;margin-top:6px;">Filtrelenen: <strong>${filtered.length}</strong> kayıt</div>` : ''}`;
 }
 function buildTxListHtml() {
   const filtered = getFilteredTransactions();
@@ -1056,15 +1096,8 @@ function buildTxListHtml() {
     </div>`).join('') : `<div class="card empty muted">${ui.txAllTime ? 'Arama kriterine uygun işlem bulunamadı.' : 'Bu dönem için kayıt bulunamadı. Tüm geçmişte aramak için "Tüm Tarihler"e dokunun.'}</div>`;
 }
 function renderTransactions() {
-  let tot = monthlyTotals(ui.txMonth);
-  if (ui.txAllTime) {
-    let income = 0, expense = 0;
-    for (const tx of getFilteredTransactions()) {
-      if (tx.type === 'income') income += tx.amount;
-      else if (tx.type === 'expense') expense += tx.amount;
-    }
-    tot = { income, expense, net: income - expense };
-  }
+  const expCats = state.categories.filter(c => c.type === 'expense');
+  const incCats = state.categories.filter(c => c.type === 'income');
   return `
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
@@ -1075,13 +1108,21 @@ function renderTransactions() {
         </div>
         <button class="icon-btn bold" style="font-size:18px;" onclick="shiftTxMonth(1)" title="Sonraki Ay">›</button>
       </div>
-      <div class="grid-3" style="text-align:center;border-top:1px solid var(--card-bd);padding-top:10px;">
-        <div><div class="xs muted">Gelir</div><div class="xs extrabold green tabular">${fmtMoney(tot.income)}</div></div>
-        <div><div class="xs muted">Gider</div><div class="xs extrabold red tabular">${fmtMoney(tot.expense)}</div></div>
-        <div><div class="xs muted">Net</div><div class="xs extrabold tabular ${tot.net >= 0 ? 'green' : 'red'}">${fmtMoney(tot.net, { showPlus: true })}</div></div>
-      </div>
+      <div id="tx-summary-bar" style="border-top:1px solid var(--card-bd);padding-top:10px;">${buildTxSummaryHtml()}</div>
     </div>
-    <input type="search" value="${esc(ui.txSearch)}" oninput="onTxSearchInput(this.value)" placeholder="${ui.txAllTime ? 'Tüm geçmişte ara (açıklama, kategori, hesap)...' : 'Bu ayda ara (açıklama, kategori, hesap)...'}" />
+    <div class="row" style="gap:8px;">
+      <input class="grow" type="search" value="${esc(ui.txSearch)}" oninput="onTxSearchInput(this.value)" placeholder="${ui.txAllTime ? 'Tüm geçmişte ara (örn: benzin, faiz)...' : 'Bu ayda ara (örn: benzin, market)...'}" />
+      <button class="chip active" style="padding:9px 11px;white-space:nowrap;" onclick="openAnalyticsQueryModal({keyword:ui.txSearch,catId:ui.txCategoryFilter,type:ui.txTypeFilter,accId:ui.txAccountFilter})" title="Tarih aralıklı detaylı rapor">🔍 Rapor</button>
+    </div>
+    <select onchange="ui.txCategoryFilter=this.value;render()">
+      <option value="all" ${ui.txCategoryFilter === 'all' ? 'selected' : ''}>Tüm Kategoriler</option>
+      <optgroup label="Gider Kategorileri">
+        ${expCats.map(c => `<option value="${c.id}" ${ui.txCategoryFilter === c.id ? 'selected' : ''}>↓ ${esc(c.name)}</option>`).join('')}
+      </optgroup>
+      <optgroup label="Gelir Kategorileri">
+        ${incCats.map(c => `<option value="${c.id}" ${ui.txCategoryFilter === c.id ? 'selected' : ''}>↑ ${esc(c.name)}</option>`).join('')}
+      </optgroup>
+    </select>
     <div class="h-scroll">
       ${[['all','Tümü'],['income','Gelir'],['expense','Gider'],['transfer','Transfer']].map(([v, l]) =>
         `<button class="chip ${ui.txTypeFilter === v ? 'active' : ''}" onclick="ui.txTypeFilter='${v}';render()">${l}</button>`
@@ -1100,12 +1141,12 @@ function onDebtSearchInput(val) {
   if (el) el.innerHTML = buildDebtListHtml();
 }
 function buildDebtListHtml() {
-  const q = ui.debtSearch.trim().toLowerCase();
+  const q = trLower(ui.debtSearch.trim());
   const list = state.debts.filter(d => {
     if (ui.debtTab === 'payable' && (d.isSettled || d.direction !== 'payable')) return false;
     if (ui.debtTab === 'receivable' && (d.isSettled || d.direction !== 'receivable')) return false;
     if (ui.debtTab === 'settled' && !d.isSettled) return false;
-    if (q) return d.personName.toLowerCase().includes(q) || (d.note || '').toLowerCase().includes(q);
+    if (q) return trLower(d.personName).includes(q) || trLower(d.note || '').includes(q);
     return true;
   });
   return list.length ? list.map(d => {
@@ -1360,7 +1401,7 @@ function renderReports() {
   }
   const breakdown = Object.entries(byCat).map(([cid, amount]) => {
     const cat = catById(cid) || { name: 'Diğer', color: '#64748b' };
-    return { name: cat.name, color: cat.color, amount, pct: catGrand > 0 ? (amount / catGrand) * 100 : 0 };
+    return { id: cid, name: cat.name, color: cat.color, amount, pct: catGrand > 0 ? (amount / catGrand) * 100 : 0 };
   }).sort((a, b) => b.amount - a.amount);
 
   let donut = '';
@@ -1451,7 +1492,26 @@ function renderReports() {
   return `
     <div class="row-between">
       <span class="xs muted bold">Finansal Özet & Analiz</span>
-      <button class="chip active" onclick="exportPrintableReport()">📄 PDF / Yazdır</button>
+      <div class="row" style="gap:6px;">
+        <button class="chip active-blue" onclick="openAnalyticsQueryModal()">🔍 Özel Sorgu</button>
+        <button class="chip active" onclick="exportPrintableReport()">📄 PDF</button>
+      </div>
+    </div>
+
+    <!-- Custom Category, Keyword & Interest Analytics Quick Hub -->
+    <div class="card card-pad col" style="gap:9px;border-color:rgba(37,99,235,0.28);">
+      <div class="row-between">
+        <h2 class="sec-title">🔍 Kategori, Kelime & Faiz Raporu</h2>
+        <button class="btn-link" onclick="openAnalyticsQueryModal()">Detaylı Aç ›</button>
+      </div>
+      <div class="xs muted">Örn: "Son 1 yılda kaç ₺ benzin aldım?" veya "Faizden toplam ne kadar kazandım?" — tarih aralığı seçip anında görün.</div>
+      <div class="wrap">
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_transport',keyword:''})">⛽ Yakıt / Ulaşım</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_interest_in',keyword:''})">🏦 Faiz Gelirleri</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_rent_in',keyword:''})">🏠 Kira Gelirleri</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_market',keyword:''})">🛒 Market & Gıda</button>
+        <button class="chip active-blue" onclick="openAnalyticsQueryModal({preset:'this_year',type:'all',catId:'all',keyword:''})">📅 Özel Tarih Aralığı</button>
+      </div>
     </div>
 
     <div class="card card-pad col" style="gap:10px;">
@@ -1519,10 +1579,10 @@ function renderReports() {
         </div>
       </div>
       ${breakdown.length ? donut + breakdown.map(it => `
-        <div class="col" style="gap:4px;">
-          <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${it.color};"></span>${esc(it.name)}</span><span class="bold tabular">${it.pct.toFixed(1)}% • ${fmtMoney(it.amount)}</span></div>
+        <button style="text-align:left;width:100%;" class="col" onclick="openAnalyticsQueryModal({preset:'this_year',type:'${ui.reportChartType}',catId:'${it.id === '_other' ? 'all' : it.id}',keyword:''})">
+          <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${it.color};"></span>${esc(it.name)} <span class="muted">›</span></span><span class="bold tabular">${it.pct.toFixed(1)}% • ${fmtMoney(it.amount)}</span></div>
           <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${it.pct}%;background:${it.color};"></div></div>
-        </div>`).join('') : '<div class="xs muted" style="text-align:center;padding:12px;">Bu ay için kayıt bulunmuyor.</div>'}
+        </button>`).join('') : '<div class="xs muted" style="text-align:center;padding:12px;">Bu ay için kayıt bulunmuyor.</div>'}
     </div>
 
     <div class="card card-pad col">
