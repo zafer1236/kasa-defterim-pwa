@@ -1,0 +1,2136 @@
+'use strict';
+
+const STORAGE_KEY = 'kasa_defterim_local_v1';
+const APP_VERSION = 'v3.0';
+const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
+const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
+const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
+const FREQ_LABELS = { weekly: 'Haftalık', monthly: 'Aylık', yearly: 'Yıllık' };
+
+const DEFAULT_CATEGORIES = [
+  { id: 'c_salary', name: 'Maaş', type: 'income', color: '#16a34a', isDefault: true },
+  { id: 'c_extra', name: 'Ek Gelir', type: 'income', color: '#0891b2', isDefault: true },
+  { id: 'c_trade', name: 'Ticaret / Satış', type: 'income', color: '#0f6b5b', isDefault: true },
+  { id: 'c_rent_in', name: 'Kira Geliri', type: 'income', color: '#4f46e5', isDefault: true },
+  { id: 'c_collect', name: 'Alacak Tahsilatı', type: 'income', color: '#059669', isDefault: true },
+  { id: 'c_other_in', name: 'Diğer Gelir', type: 'income', color: '#64748b', isDefault: true },
+  { id: 'c_market', name: 'Market & Gıda', type: 'expense', color: '#ea580c', isDefault: true },
+  { id: 'c_bills', name: 'Fatura & Aidat', type: 'expense', color: '#d97706', isDefault: true },
+  { id: 'c_rent', name: 'Kira', type: 'expense', color: '#dc2626', isDefault: true },
+  { id: 'c_transport', name: 'Ulaşım & Yakıt', type: 'expense', color: '#2563eb', isDefault: true },
+  { id: 'c_food', name: 'Yeme & İçme', type: 'expense', color: '#db2777', isDefault: true },
+  { id: 'c_health', name: 'Sağlık', type: 'expense', color: '#e11d48', isDefault: true },
+  { id: 'c_clothing', name: 'Giyim', type: 'expense', color: '#7c3aed', isDefault: true },
+  { id: 'c_phone', name: 'Telefon & İnternet', type: 'expense', color: '#0891b2', isDefault: true },
+  { id: 'c_debt_pay', name: 'Borç Ödemesi', type: 'expense', color: '#991b1b', isDefault: true },
+  { id: 'c_other_ex', name: 'Diğer Gider', type: 'expense', color: '#64748b', isDefault: true }
+];
+
+const DEFAULT_ACCOUNTS = [
+  { id: 'a_cash', name: 'Nakit Kasa', type: 'cash', initialBalance: 0, color: '#0f6b5b' },
+  { id: 'a_bank', name: 'Banka Hesabı', type: 'bank', initialBalance: 0, color: '#2563eb' },
+  { id: 'a_card', name: 'Kredi Kartı', type: 'credit_card', initialBalance: 0, color: '#7c3aed', creditLimit: 0, statementDay: null, dueDay: null }
+];
+
+const GOLD_TYPES = [
+  { id: 'gram24', label: 'Gram Altın (24 Ayar)', shortLabel: '24A Gram', unit: 'gr', gramsPerUnit: 1.0, purity: 0.995, ratioFrom24: 1.0 },
+  { id: 'bilezik22', label: '22 Ayar Bilezik / Takı', shortLabel: '22A Bilezik', unit: 'gr', gramsPerUnit: 1.0, purity: 0.916, ratioFrom24: 0.916 },
+  { id: 'ceyrek', label: 'Çeyrek Altın', shortLabel: 'Çeyrek', unit: 'adet', gramsPerUnit: 1.75, purity: 0.916, ratioFrom24: 1.63 },
+  { id: 'yarim', label: 'Yarım Altın', shortLabel: 'Yarım', unit: 'adet', gramsPerUnit: 3.50, purity: 0.916, ratioFrom24: 3.26 },
+  { id: 'tam', label: 'Tam Altın (Ziynet)', shortLabel: 'Tam', unit: 'adet', gramsPerUnit: 7.00, purity: 0.916, ratioFrom24: 6.52 },
+  { id: 'ata', label: 'Ata / Cumhuriyet Altını', shortLabel: 'Ata', unit: 'adet', gramsPerUnit: 7.216, purity: 0.916, ratioFrom24: 6.72 },
+  { id: 'ayar18', label: '18 Ayar Takı / Altın', shortLabel: '18A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.750, ratioFrom24: 0.750 },
+  { id: 'ayar14', label: '14 Ayar Takı / Altın', shortLabel: '14A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.585, ratioFrom24: 0.585 },
+  { id: 'gumus', label: 'Gümüş (Gram)', shortLabel: 'Gümüş', unit: 'gr', gramsPerUnit: 1.0, purity: 0, ratioFrom24: 0 }
+];
+
+const DEFAULT_GOLD_PRICES = {
+  gram24: 0, bilezik22: 0, ceyrek: 0, yarim: 0, tam: 0, ata: 0, ayar18: 0, ayar14: 0, gumus: 0, updatedAt: null
+};
+
+const FX_CURRENCIES = [
+  { code: 'USD', symbol: '$', label: 'Amerikan Doları ($)', flag: '🇺🇸' },
+  { code: 'EUR', symbol: '€', label: 'Euro (€)', flag: '🇪🇺' },
+  { code: 'GBP', symbol: '£', label: 'İngiliz Sterlini (£)', flag: '🇬🇧' },
+  { code: 'CHF', symbol: '₣', label: 'İsviçre Frangı (CHF)', flag: '🇨🇭' }
+];
+
+const DEFAULT_FX_RATES = { USD: 0, EUR: 0, GBP: 0, CHF: 0, updatedAt: null };
+
+let storageAvailable = true;
+function clone(x) { return JSON.parse(JSON.stringify(x)); }
+
+function normalizeState(p) {
+  p = p || {};
+  const defaultCatIds = new Set(DEFAULT_CATEGORIES.map(c => c.id));
+  const rawAccounts = (Array.isArray(p.accounts) && p.accounts.length) ? p.accounts : clone(DEFAULT_ACCOUNTS);
+  const rawCats = (Array.isArray(p.categories) && p.categories.length) ? p.categories : clone(DEFAULT_CATEGORIES);
+  return {
+    accounts: rawAccounts.map(a => Object.assign({ creditLimit: 0, statementDay: 0, dueDay: 0 }, a, {
+      initialBalance: Number(a.initialBalance) || 0,
+      creditLimit: Number(a.creditLimit) || 0,
+      statementDay: Number(a.statementDay) || 0,
+      dueDay: Number(a.dueDay) || 0
+    })),
+    categories: rawCats.map(c => Object.assign({}, c, {
+      isDefault: c.isDefault != null ? !!c.isDefault : defaultCatIds.has(c.id)
+    })),
+    transactions: Array.isArray(p.transactions) ? p.transactions : [],
+    debts: Array.isArray(p.debts) ? p.debts : [],
+    recurring: Array.isArray(p.recurring) ? p.recurring : [],
+    budgets: Array.isArray(p.budgets) ? p.budgets : [],
+    goldItems: Array.isArray(p.goldItems) ? p.goldItems : [],
+    goldPrices: Object.assign(clone(DEFAULT_GOLD_PRICES), p.goldPrices || {}),
+    fxItems: Array.isArray(p.fxItems) ? p.fxItems : [],
+    fxRates: Object.assign(clone(DEFAULT_FX_RATES), p.fxRates || {}),
+    templates: Array.isArray(p.templates) ? p.templates : [],
+    settings: {
+      currency: (p.settings && p.settings.currency) || '₺',
+      hideAmounts: !!(p.settings && p.settings.hideAmounts),
+      pinHash: (p.settings && p.settings.pinHash) || null,
+      theme: (p.settings && p.settings.theme) || 'system',
+      notificationsEnabled: !!(p.settings && p.settings.notificationsEnabled),
+      lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null
+    }
+  };
+}
+
+function loadState() {
+  try {
+    localStorage.setItem('__kd_test__', '1');
+    localStorage.removeItem('__kd_test__');
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return normalizeState(JSON.parse(raw));
+  } catch (e) {
+    storageAvailable = false;
+  }
+  return normalizeState(null);
+}
+
+let state = loadState();
+let ui = {
+  tab: 'home',
+  assetsSubTab: 'gold', // 'gold' | 'fx'
+  txMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  txTypeFilter: 'all',
+  txAccountFilter: 'all',
+  txSearch: '',
+  debtTab: 'payable',
+  debtSearch: '',
+  reportMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  reportChartType: 'expense'
+};
+
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { storageAvailable = false; }
+}
+
+function applyTheme() {
+  const root = document.documentElement;
+  root.classList.remove('theme-light', 'theme-dark');
+  const t = state.settings.theme || 'system';
+  if (t === 'light') root.classList.add('theme-light');
+  else if (t === 'dark') root.classList.add('theme-dark');
+}
+
+function uid(p) { return p + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7); }
+function todayISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function parseAmount(v) {
+  let s = String(v == null ? '' : v).trim().replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  return Number(s);
+}
+function fmtMoney(amount, opts) {
+  opts = opts || {};
+  const sym = opts.symbol || state.settings.currency || '₺';
+  if (state.settings.hideAmounts && !opts.forceShow) return '•••• ' + sym;
+  const neg = amount < 0;
+  const abs = Math.abs(Number(amount) || 0);
+  const num = abs.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sign = neg ? '-' : (opts.showPlus && amount > 0 ? '+' : '');
+  return sign + num + ' ' + sym;
+}
+function fmtGrams(g) {
+  return Number(g || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' gr';
+}
+function fmtDateShort(iso) {
+  if (!iso) return '';
+  const p = iso.slice(0, 10).split('-').map(Number);
+  return p[2] + ' ' + SHORT_MONTHS_TR[p[1] - 1] + ' ' + p[0];
+}
+function fmtMonthYear(d) { return MONTHS_TR[d.getMonth()] + ' ' + d.getFullYear(); }
+function daysUntil(iso) {
+  if (!iso) return null;
+  const p = iso.slice(0, 10).split('-').map(Number);
+  const t = new Date(p[0], p[1] - 1, p[2]);
+  const n = new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  return Math.round((t - today) / 86400000);
+}
+function addMonthsISO(iso, monthsToAdd) {
+  const p = iso.slice(0, 10).split('-').map(Number);
+  const target = new Date(p[0], (p[1] - 1) + monthsToAdd, 1);
+  const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  const day = Math.min(p[2], last);
+  return target.getFullYear() + '-' + String(target.getMonth() + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+}
+function advanceDate(iso, freq) {
+  const p = iso.slice(0, 10).split('-').map(Number);
+  if (freq === 'weekly') {
+    const n = new Date(p[0], p[1] - 1, p[2] + 7);
+    return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0');
+  }
+  if (freq === 'yearly') return addMonthsISO(iso, 12);
+  return addMonthsISO(iso, 1);
+}
+
+function nextDayOfMonthISO(dayNum) {
+  const d = Number(dayNum);
+  if (!d || d < 1 || d > 31) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lastThisMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  let candidate = new Date(now.getFullYear(), now.getMonth(), Math.min(d, lastThisMonth));
+  if (candidate < today) {
+    const lastNext = new Date(now.getFullYear(), now.getMonth() + 2, 0).getDate();
+    candidate = new Date(now.getFullYear(), now.getMonth() + 1, Math.min(d, lastNext));
+  }
+  return candidate.getFullYear() + '-' + String(candidate.getMonth() + 1).padStart(2, '0') + '-' + String(candidate.getDate()).padStart(2, '0');
+}
+
+function processAutoRecurring() {
+  let changed = false;
+  const today = todayISO();
+  for (const r of state.recurring) {
+    if (!r.active || !r.autoPost) continue;
+    let guard = 0;
+    while (r.nextDueDate <= today && guard < 12) {
+      state.transactions.unshift({
+        id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null,
+        categoryId: r.categoryId, title: r.title,
+        note: r.note ? ('Sabit kayıt • ' + r.note) : ('Sabit tekrarlayan (' + FREQ_LABELS[r.frequency] + ')'),
+        date: r.nextDueDate
+      });
+      r.nextDueDate = advanceDate(r.nextDueDate, r.frequency);
+      changed = true; guard++;
+    }
+  }
+  if (changed) saveState();
+}
+
+function accById(id) { return state.accounts.find(a => a.id === id); }
+function catById(id) { return state.categories.find(c => c.id === id); }
+
+function accountBalance(accId) {
+  const acc = accById(accId);
+  if (!acc) return 0;
+  let bal = Number(acc.initialBalance || 0);
+  for (const tx of state.transactions) {
+    if (tx.type === 'income' && tx.accountId === accId) bal += tx.amount;
+    else if (tx.type === 'expense' && tx.accountId === accId) bal -= tx.amount;
+    else if (tx.type === 'transfer') {
+      if (tx.accountId === accId) bal -= tx.amount;
+      if (tx.toAccountId === accId) bal += tx.amount;
+    }
+  }
+  return bal;
+}
+function totalNetBalance() { return state.accounts.reduce((s, a) => s + accountBalance(a.id), 0); }
+function monthPrefix(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function monthlyTotals(d) {
+  const pref = monthPrefix(d);
+  let income = 0, expense = 0;
+  for (const tx of state.transactions) {
+    if (!tx.date.startsWith(pref)) continue;
+    if (tx.type === 'income') income += tx.amount;
+    else if (tx.type === 'expense') expense += tx.amount;
+  }
+  return { income, expense, net: income - expense };
+}
+function budgetStatuses(d) {
+  const pref = monthPrefix(d);
+  const totalExp = monthlyTotals(d).expense;
+  return state.budgets.map(b => {
+    let spent = totalExp;
+    if (b.categoryId) {
+      spent = state.transactions.filter(t => t.type === 'expense' && t.categoryId === b.categoryId && t.date.startsWith(pref)).reduce((s, t) => s + t.amount, 0);
+    }
+    const cat = b.categoryId ? catById(b.categoryId) : null;
+    const ratio = b.limit > 0 ? spent / b.limit : 0;
+    const percent = ratio * 100;
+    return {
+      budget: b, title: cat ? cat.name : 'Genel Aylık Bütçe', spent,
+      remaining: b.limit - spent, ratio, percent,
+      isExceeded: spent >= b.limit && b.limit > 0,
+      isWarning: spent < b.limit && percent >= (b.warnPercent || 80)
+    };
+  }).sort((a, b) => (b.isExceeded - a.isExceeded) || (b.isWarning - a.isWarning) || (b.ratio - a.ratio));
+}
+function debtRemaining(d) { const r = d.totalAmount - (d.paidAmount || 0); return r < 0.005 ? 0 : r; }
+
+function upcomingCreditCards() {
+  const list = [];
+  for (const a of state.accounts) {
+    if (a.type !== 'credit_card' || !a.dueDay) continue;
+    const nextDue = nextDayOfMonthISO(a.dueDay);
+    const diff = daysUntil(nextDue);
+    if (diff !== null && diff <= 5) {
+      list.push({ account: a, dueDate: nextDue, days: diff, balance: accountBalance(a.id) });
+    }
+  }
+  return list.sort((a, b) => a.days - b.days);
+}
+
+// ---- Gold Helpers ----
+function goldTypeById(id) { return GOLD_TYPES.find(g => g.id === id) || GOLD_TYPES[0]; }
+function goldUnitPrice(typeId) {
+  const p = Number((state.goldPrices && state.goldPrices[typeId]) || 0);
+  if (p > 0) return p;
+  const g24 = Number((state.goldPrices && state.goldPrices.gram24) || 0);
+  const t = goldTypeById(typeId);
+  if (g24 > 0 && t.ratioFrom24 > 0) return g24 * t.ratioFrom24;
+  return 0;
+}
+function goldItemUnits(item) {
+  const t = goldTypeById(item.typeId);
+  return t.unit === 'gr' ? Number(item.grams || 0) * Number(item.count || 1) : Number(item.count || 0);
+}
+function goldItemTotalGrams(item) {
+  const t = goldTypeById(item.typeId);
+  return t.unit === 'gr' ? Number(item.grams || 0) * Number(item.count || 1) : Number(item.count || 0) * t.gramsPerUnit;
+}
+function goldItemPureGrams(item) { return goldItemTotalGrams(item) * goldTypeById(item.typeId).purity; }
+function goldItemCurrentValue(item) { return goldItemUnits(item) * goldUnitPrice(item.typeId); }
+function goldItemCost(item) { const b = Number(item.buyUnitPrice || 0); return b > 0 ? goldItemUnits(item) * b : 0; }
+function goldPortfolioSummary() {
+  let totalValue = 0, totalCost = 0, costedValue = 0, totalGrams = 0, pureGrams = 0;
+  for (const item of state.goldItems) {
+    const val = goldItemCurrentValue(item), cost = goldItemCost(item);
+    totalValue += val;
+    if (item.typeId !== 'gumus') { totalGrams += goldItemTotalGrams(item); pureGrams += goldItemPureGrams(item); }
+    if (cost > 0) { totalCost += cost; costedValue += val; }
+  }
+  const profit = totalCost > 0 ? (costedValue - totalCost) : null;
+  const profitPct = totalCost > 0 ? ((costedValue - totalCost) / totalCost) * 100 : null;
+  return { totalValue, totalCost, profit, profitPct, totalGrams, pureGrams };
+}
+
+// ---- FX (Döviz) Helpers ----
+function fxInfo(code) { return FX_CURRENCIES.find(c => c.code === code) || FX_CURRENCIES[0]; }
+function fxRate(code) { return Number((state.fxRates && state.fxRates[code]) || 0); }
+function fxItemValue(item) { return Number(item.amount || 0) * fxRate(item.code); }
+function fxItemCost(item) { const b = Number(item.buyRate || 0); return b > 0 ? Number(item.amount || 0) * b : 0; }
+function fxPortfolioSummary() {
+  let totalValue = 0, totalCost = 0, costedValue = 0;
+  const byCode = {};
+  for (const item of state.fxItems) {
+    const val = fxItemValue(item), cost = fxItemCost(item);
+    totalValue += val;
+    byCode[item.code] = (byCode[item.code] || 0) + Number(item.amount || 0);
+    if (cost > 0) { totalCost += cost; costedValue += val; }
+  }
+  const profit = totalCost > 0 ? (costedValue - totalCost) : null;
+  const profitPct = totalCost > 0 ? ((costedValue - totalCost) / totalCost) * 100 : null;
+  return { totalValue, totalCost, profit, profitPct, byCode };
+}
+
+// ---- Notifications, App Badge & iOS .ics Background Alarms ----
+function collectUrgentAlerts() {
+  const alerts = [];
+  const today = todayISO();
+  for (const d of state.debts) {
+    if (d.isSettled || !d.dueDate) continue;
+    const diff = daysUntil(d.dueDate);
+    if (diff !== null && diff <= 7) {
+      alerts.push({
+        type: 'debt',
+        title: (d.direction === 'payable' ? 'Borç Vadesi: ' : 'Alacak Vadesi: ') + d.personName,
+        amount: debtRemaining(d),
+        dueDate: d.dueDate,
+        days: diff
+      });
+    }
+  }
+  for (const r of state.recurring) {
+    if (!r.active) continue;
+    const diff = daysUntil(r.nextDueDate);
+    if (r.nextDueDate <= today || (diff !== null && diff <= 3)) {
+      alerts.push({ type: 'recurring', title: 'Sabit Ödeme: ' + r.title, amount: r.amount, dueDate: r.nextDueDate, days: diff || 0 });
+    }
+  }
+  for (const c of upcomingCreditCards()) {
+    alerts.push({ type: 'card', title: 'Kart Son Ödeme: ' + c.account.name, amount: Math.abs(Math.min(0, c.balance)), dueDate: c.dueDate, days: c.days });
+  }
+  return alerts;
+}
+
+function updateAppBadgeAndNotify() {
+  const alerts = collectUrgentAlerts();
+  const exceededBuds = budgetStatuses(new Date()).filter(b => b.isExceeded).length;
+  const count = alerts.length + exceededBuds;
+  try {
+    if ('setAppBadge' in navigator) {
+      if (count > 0) navigator.setAppBadge(count).catch(() => {});
+      else navigator.clearAppBadge().catch(() => {});
+    }
+  } catch (e) {}
+
+  if (state.settings.notificationsEnabled && count > 0 && 'Notification' in window && Notification.permission === 'granted') {
+    const today = todayISO();
+    if (state.settings.lastNotifiedDay !== today) {
+      state.settings.lastNotifiedDay = today;
+      saveState();
+      const first = alerts[0];
+      const body = first
+        ? `${first.title} (${fmtMoney(first.amount, { forceShow: true })})${count > 1 ? ' ve +' + (count - 1) + ' hatırlatma daha' : ''}`
+        : `${exceededBuds} bütçe limitiniz aşıldı.`;
+      try {
+        new Notification('Kasa Defterim Hatırlatma', { body, icon: './icon-192.png' });
+      } catch (e) {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready.then(reg => {
+            if (reg.showNotification) reg.showNotification('Kasa Defterim Hatırlatma', { body, icon: './icon-192.png' });
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+}
+
+async function toggleNotifications() {
+  if (!('Notification' in window)) {
+    toast('Bu tarayıcıda anlık bildirim yok; iPhone Takvim Hatırlatıcısını (.ics) kullanabilirsiniz.');
+    return;
+  }
+  if (state.settings.notificationsEnabled) {
+    state.settings.notificationsEnabled = false;
+    saveState(); render(); toast('Uygulama bildirimleri kapatıldı.');
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      state.settings.notificationsEnabled = true;
+      state.settings.lastNotifiedDay = null;
+      saveState(); render(); updateAppBadgeAndNotify();
+      toast('Bildirimler ve ikon rozeti etkinleştirildi.');
+    } else {
+      toast('Bildirim izni verilmedi. iPhone Ayarlar > Bildirimler bölümünden açabilirsiniz.');
+    }
+  } catch (e) {
+    toast('Bildirim izni alınamadı.');
+  }
+}
+
+function icsEscape(s) { return String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;'); }
+function formatIcsDate(iso) { return iso.slice(0, 10).replace(/-/g, ''); }
+
+function buildIcsCalendar(events) {
+  const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Kasa Defterim//TR',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH'
+  ];
+  for (const ev of events) {
+    const dStr = formatIcsDate(ev.date);
+    lines.push(
+      'BEGIN:VEVENT',
+      'UID:' + uid('kdcal') + '@kasadefterim.local',
+      'DTSTAMP:' + nowStamp,
+      'DTSTART:' + dStr + 'T090000',
+      'DTEND:' + dStr + 'T093000',
+      'SUMMARY:' + icsEscape(ev.title),
+      'DESCRIPTION:' + icsEscape(ev.description || 'Kasa Defterim Hatırlatması'),
+      ...(ev.rrule ? ['RRULE:' + ev.rrule] : []),
+      'BEGIN:VALARM',
+      'TRIGGER:-P1D',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:' + icsEscape('Yarın: ' + ev.title),
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'TRIGGER:PT0M',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:' + icsEscape('Bugün: ' + ev.title),
+      'END:VALARM',
+      'END:VEVENT'
+    );
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
+function downloadIcs(filename, events) {
+  if (!events.length) return toast('Takvime eklenecek vadeli kayıt bulunamadı.');
+  downloadBlob(filename, buildIcsCalendar(events), 'text/calendar;charset=utf-8');
+  toast('iPhone Takvim hatırlatıcısı hazırlandı! Açıp "Ekle" deyin.');
+}
+
+function exportDebtCalendar(debtId) {
+  const d = state.debts.find(x => x.id === debtId);
+  if (!d || !d.dueDate) return toast('Bu kayıt için vade tarihi eklenmemiş.');
+  const lbl = d.direction === 'payable' ? 'Borç Ödemesi' : 'Alacak Tahsilatı';
+  downloadIcs('kasa_vade_' + d.dueDate + '.ics', [{
+    date: d.dueDate,
+    title: `${lbl}: ${d.personName} (${fmtMoney(debtRemaining(d), { forceShow: true })})`,
+    description: d.note || 'Kasa Defterim borç/alacak vade hatırlatması'
+  }]);
+}
+
+function exportRecurringCalendar(recId) {
+  const r = state.recurring.find(x => x.id === recId);
+  if (!r) return;
+  const rrule = r.frequency === 'weekly' ? 'FREQ=WEEKLY' : r.frequency === 'yearly' ? 'FREQ=YEARLY' : 'FREQ=MONTHLY';
+  downloadIcs('kasa_sabit_' + r.nextDueDate + '.ics', [{
+    date: r.nextDueDate,
+    title: `Sabit ${r.type === 'income' ? 'Gelir' : 'Ödeme'}: ${r.title} (${fmtMoney(r.amount, { forceShow: true })})`,
+    description: r.note || 'Kasa Defterim tekrarlayan kayıt hatırlatması',
+    rrule
+  }]);
+}
+
+function exportAllRemindersToCalendar() {
+  const events = [];
+  for (const d of state.debts) {
+    if (!d.isSettled && d.dueDate) {
+      const lbl = d.direction === 'payable' ? 'Borç Ödemesi' : 'Alacak Tahsilatı';
+      events.push({
+        date: d.dueDate,
+        title: `${lbl}: ${d.personName} (${fmtMoney(debtRemaining(d), { forceShow: true })})`,
+        description: d.note || 'Kasa Defterim borç/alacak vadesi'
+      });
+    }
+  }
+  for (const r of state.recurring) {
+    if (r.active) {
+      const rrule = r.frequency === 'weekly' ? 'FREQ=WEEKLY' : r.frequency === 'yearly' ? 'FREQ=YEARLY' : 'FREQ=MONTHLY';
+      events.push({
+        date: r.nextDueDate,
+        title: `Sabit ${r.type === 'income' ? 'Gelir' : 'Ödeme'}: ${r.title} (${fmtMoney(r.amount, { forceShow: true })})`,
+        description: 'Kasa Defterim sabit kayıt',
+        rrule
+      });
+    }
+  }
+  for (const a of state.accounts) {
+    if (a.type === 'credit_card' && a.dueDay) {
+      const due = nextDayOfMonthISO(a.dueDay);
+      if (due) {
+        events.push({
+          date: due,
+          title: `Kredi Kartı Son Ödeme: ${a.name}`,
+          description: 'Kasa Defterim kredi kartı son ödeme günü',
+          rrule: 'FREQ=MONTHLY'
+        });
+      }
+    }
+  }
+  downloadIcs('kasa_defterim_hatirlaticilar.ics', events);
+}
+
+// ---- Toast & Navigation ----
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+function switchTab(tab) { ui.tab = tab; render(); window.scrollTo(0, 0); }
+function toggleHideAmounts() { state.settings.hideAmounts = !state.settings.hideAmounts; saveState(); render(); }
+
+function render() {
+  applyTheme();
+  const titles = { home: 'Kasa Defterim', tx: 'Kasa Defteri', debts: 'Borç & Alacak', reports: 'Raporlar & Bütçe', settings: 'Hesaplar & Ayarlar', assets: 'Altın & Döviz' };
+  document.getElementById('header-title').textContent = titles[ui.tab] || 'Kasa Defterim';
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
+  const assetsBtn = document.getElementById('btn-assets-top');
+  if (assetsBtn) assetsBtn.classList.toggle('active', ui.tab === 'assets');
+
+  const eye = document.getElementById('icon-eye');
+  eye.innerHTML = state.settings.hideAmounts
+    ? '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/>'
+    : '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+
+  const main = document.getElementById('main-content');
+  if (ui.tab === 'home') main.innerHTML = renderHome();
+  else if (ui.tab === 'tx') main.innerHTML = renderTransactions();
+  else if (ui.tab === 'debts') main.innerHTML = renderDebts();
+  else if (ui.tab === 'reports') main.innerHTML = renderReports();
+  else if (ui.tab === 'settings') main.innerHTML = renderSettings();
+  else if (ui.tab === 'assets') main.innerHTML = renderAssets();
+
+  updateAppBadgeAndNotify();
+}
+
+function renderTxRow(tx, showDate) {
+  const cat = catById(tx.categoryId);
+  const acc = accById(tx.accountId);
+  const toAcc = accById(tx.toAccountId);
+  const isInc = tx.type === 'income', isExp = tx.type === 'expense', isTrf = tx.type === 'transfer';
+  const color = isInc ? '#16a34a' : isExp ? '#dc2626' : '#2563eb';
+  const badgeColor = isTrf ? '#2563eb' : ((cat && cat.color) || color);
+  const sub = isTrf
+    ? ((acc ? acc.name : 'Hesap') + ' → ' + (toAcc ? toAcc.name : 'Hesap'))
+    : ((cat ? cat.name : (isInc ? 'Gelir' : 'Gider')) + ' • ' + (acc ? acc.name : 'Hesap'));
+  return `
+    <button class="tx-row" onclick="openTxModal('${tx.type}','${tx.id}')">
+      <div class="tx-badge" style="background:${badgeColor}20;color:${badgeColor};">${isTrf ? '⇄' : isInc ? '↑' : '↓'}</div>
+      <div class="grow">
+        <div class="tx-title truncate">${esc(tx.title)}</div>
+        <div class="xs muted truncate">${esc(sub)}${showDate ? ' • ' + fmtDateShort(tx.date) : ''}</div>
+        ${tx.note ? `<div class="xs muted truncate" style="font-style:italic;opacity:.8;">${esc(tx.note)}</div>` : ''}
+      </div>
+      <div class="extrabold tabular" style="color:${color};font-size:13.5px;flex-shrink:0;">${fmtMoney(isExp ? -tx.amount : tx.amount, { showPlus: isInc })}</div>
+    </button>`;
+}
+
+// ---- Home Screen ----
+function renderHome() {
+  const now = new Date();
+  const tot = monthlyTotals(now);
+  const net = totalNetBalance();
+  const goldSum = goldPortfolioSummary();
+  const fxSum = fxPortfolioSummary();
+  const totalWealth = net + goldSum.totalValue + fxSum.totalValue;
+  const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0;
+  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
+  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
+  const urgent = state.debts.filter(d => !d.isSettled && d.dueDate && daysUntil(d.dueDate) <= 7);
+  const dueRec = state.recurring.filter(r => r.active && r.nextDueDate <= todayISO());
+  const dueCards = upcomingCreditCards();
+  const alertBuds = budgetStatuses(now).filter(b => b.isExceeded || b.isWarning);
+  const recent = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+
+  return `
+    ${!storageAvailable ? '<div class="alert-box alert-amber xs"><strong>Bilgi:</strong> Bu görüntüleyici kalıcı depolamayı kısıtlıyor. Veriler için Safari Ana Ekran uygulamasını kullanın.</div>' : ''}
+
+    <section class="hero">
+      <div class="hero-top">
+        <span style="opacity:.85;font-weight:600;">Toplam Kasa Bakiyesi</span>
+        <span class="hero-pill">${fmtMonthYear(now)}</span>
+      </div>
+      <div class="hero-amount">${fmtMoney(net)}</div>
+      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Servet (Kasa + Altın + Döviz): <strong>${fmtMoney(totalWealth)}</strong></div>` : ''}
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gider</div><div class="hero-stat-val" style="color:#fca5a5;">${fmtMoney(tot.expense)}</div></div>
+      </div>
+    </section>
+
+    <section class="grid-4">
+      <button class="quick-btn" onclick="openTxModal('income')"><span class="quick-ico" style="background:rgba(22,163,74,.14);color:#16a34a;">+</span><span class="quick-lbl">Gelir</span></button>
+      <button class="quick-btn" onclick="openTxModal('expense')"><span class="quick-ico" style="background:rgba(220,38,38,.14);color:#dc2626;">−</span><span class="quick-lbl">Gider</span></button>
+      <button class="quick-btn" onclick="openTxModal('transfer')"><span class="quick-ico" style="background:rgba(37,99,235,.14);color:#2563eb;">⇄</span><span class="quick-lbl">Transfer</span></button>
+      <button class="quick-btn" onclick="switchTab('assets')"><span class="quick-ico" style="background:rgba(217,119,6,.16);color:#b45309;">🪙</span><span class="quick-lbl">Altın/Döviz</span></button>
+    </section>
+
+    <!-- Quick Favorite Templates -->
+    <section class="col">
+      <div class="row-between">
+        <h2 class="sec-title">Hızlı Şablonlar</h2>
+        <button class="btn-link" onclick="openTemplateModal()">+ Şablon Ekle</button>
+      </div>
+      <div class="h-scroll">
+        ${state.templates.length ? state.templates.map(tp => `
+          <button class="chip" onclick="runTemplate('${tp.id}')" oncontextmenu="event.preventDefault();openTemplateModal('${tp.id}')">
+            <span class="${tp.type === 'income' ? 'green' : 'red'}">${tp.type === 'income' ? '+' : '−'}</span>
+            <span>${esc(tp.title)}</span>
+            <span class="muted">${fmtMoney(tp.amount)}</span>
+          </button>`).join('') : `
+          <button class="chip muted" onclick="openTemplateModal()">⚡ Örn: Kahve 120 ₺, Yakıt 1.000 ₺ (tek dokunuşla ekle)</button>`}
+      </div>
+    </section>
+
+    <!-- Gold & FX Portfolio Summary -->
+    <div class="grid-2">
+      <button class="card card-pad" style="text-align:left;border-color:rgba(217,119,6,0.36);" onclick="ui.assetsSubTab='gold';switchTab('assets')">
+        <div class="xs bold amber">🪙 Altın & Bilezik</div>
+        <div class="extrabold tabular amber" style="font-size:15px;margin-top:4px;">${fmtMoney(goldSum.totalValue)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${state.goldItems.length ? fmtGrams(goldSum.totalGrams) : 'Ekle / fiyat çek ›'}</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;border-color:rgba(37,99,235,0.36);" onclick="ui.assetsSubTab='fx';switchTab('assets')">
+        <div class="xs bold blue">💱 Döviz ($ / € / £)</div>
+        <div class="extrabold tabular blue" style="font-size:15px;margin-top:4px;">${fmtMoney(fxSum.totalValue)}</div>
+        <div class="xs muted truncate" style="margin-top:2px;">${state.fxItems.length ? Object.entries(fxSum.byCode).map(([k, v]) => v.toLocaleString('tr-TR', { maximumFractionDigits: 0 }) + ' ' + k).join(' • ') : 'Ekle / kur çek ›'}</div>
+      </button>
+    </div>
+
+    <!-- Accounts & Credit Cards Carousel -->
+    <section class="col">
+      <div class="row-between">
+        <h2 class="sec-title">Kasalarım & Kartlarım</h2>
+        <button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button>
+      </div>
+      <div class="h-scroll">
+        ${state.accounts.map(a => {
+          const bal = accountBalance(a.id);
+          const isCard = a.type === 'credit_card';
+          const limit = Number(a.creditLimit || 0);
+          const used = isCard ? Math.max(0, -bal) : 0;
+          const avail = isCard && limit > 0 ? (limit - used) : null;
+          const pct = isCard && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+          return `
+            <button class="card acc-card" onclick="openAccountModal('${a.id}')">
+              <div class="row" style="gap:6px;"><span class="dot" style="background:${a.color};"></span><span class="xs muted truncate">${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}</span></div>
+              <div class="bold truncate">${esc(a.name)}</div>
+              <div class="extrabold tabular ${bal < 0 ? 'red' : ''}">${fmtMoney(bal)}</div>
+              ${isCard && limit > 0 ? `
+                <div class="progress" style="height:5px;"><div class="progress-fill" style="width:${pct}%;background:${pct >= 85 ? '#dc2626' : '#7c3aed'};"></div></div>
+                <div class="xs muted truncate">Kalan limit: ${fmtMoney(avail)}</div>` : ''}
+            </button>`;
+        }).join('')}
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <button class="card card-pad" style="text-align:left;" onclick="switchTab('debts')">
+        <div class="xs muted bold">Borçlarım</div>
+        <div class="extrabold red tabular" style="font-size:15px;margin-top:4px;">${fmtMoney(openPay)}</div>
+      </button>
+      <button class="card card-pad" style="text-align:left;" onclick="switchTab('debts')">
+        <div class="xs muted bold">Alacaklarım</div>
+        <div class="extrabold green tabular" style="font-size:15px;margin-top:4px;">${fmtMoney(openRec)}</div>
+      </button>
+    </section>
+
+    ${dueCards.length ? `
+      <div class="alert-box alert-purple col">
+        <div class="xs extrabold" style="color:#7c3aed;">💳 Yaklaşan Kredi Kartı Son Ödeme (${dueCards.length})</div>
+        ${dueCards.map(c => `<div class="xs">${esc(c.account.name)} • ${c.days === 0 ? 'Bugün son gün!' : (c.days + ' gün kaldı')} (${fmtDateShort(c.dueDate)})</div>`).join('')}
+      </div>` : ''}
+
+    ${urgent.length ? `
+      <button class="alert-box alert-amber row-between" onclick="switchTab('debts')">
+        <div class="grow">
+          <div class="xs extrabold amber">Vadesi Yaklaşan / Geciken (${urgent.length})</div>
+          <div class="xs truncate" style="margin-top:2px;">${urgent.slice(0,2).map(d => esc(d.personName) + ' (' + fmtMoney(debtRemaining(d)) + ')').join(' • ')}</div>
+        </div>
+        <span class="bold">›</span>
+      </button>` : ''}
+
+    ${dueRec.length ? `
+      <div class="alert-box alert-blue col">
+        <div class="row-between">
+          <span class="xs extrabold blue">Günü Gelen Sabit Ödemeler (${dueRec.length})</span>
+          <button class="xs bold blue" onclick="openRecurringModal()">Tümü</button>
+        </div>
+        ${dueRec.slice(0,2).map(r => `
+          <div class="row-between xs">
+            <span class="bold truncate">${esc(r.title)} • ${fmtMoney(r.amount)}</span>
+            <button onclick="executeRecurring('${r.id}')" style="background:#2563eb;color:#fff;padding:4px 10px;border-radius:8px;font-weight:700;flex-shrink:0;">İşle</button>
+          </div>`).join('')}
+      </div>` : ''}
+
+    ${alertBuds.length ? `
+      <button class="alert-box ${alertBuds.some(b => b.isExceeded) ? 'alert-red' : 'alert-amber'} row-between" onclick="switchTab('reports')">
+        <div class="grow">
+          <div class="xs extrabold ${alertBuds.some(b => b.isExceeded) ? 'red' : 'amber'}">${alertBuds.some(b => b.isExceeded) ? 'Bütçe Limiti Aşıldı!' : 'Bütçe Limitine Yaklaşıldı'}</div>
+          <div class="xs truncate" style="margin-top:2px;">${alertBuds.slice(0,2).map(b => esc(b.title) + ': %' + Math.round(b.percent)).join(' • ')}</div>
+        </div>
+        <span class="bold">›</span>
+      </button>` : ''}
+
+    <section class="col">
+      <div class="row-between"><h2 class="sec-title">Son İşlemler</h2><button class="btn-link" onclick="switchTab('tx')">Tümünü Gör</button></div>
+      <div class="card divide">
+        ${recent.length ? recent.map(t => renderTxRow(t, true)).join('') : '<div class="empty"><div class="bold">Henüz kayıtlı işlem yok</div><div class="xs muted" style="margin-top:4px;">Gelir veya Gider butonlarından ilk kaydınızı ekleyebilirsiniz.</div></div>'}
+      </div>
+    </section>`;
+}
+
+// ---- Transactions Screen (Focus-Safe Search!) ----
+function shiftTxMonth(d) { ui.txMonth = new Date(ui.txMonth.getFullYear(), ui.txMonth.getMonth() + d, 1); render(); }
+function onTxSearchInput(val) {
+  ui.txSearch = val;
+  const el = document.getElementById('tx-list-container');
+  if (el) el.innerHTML = buildTxListHtml();
+}
+function buildTxListHtml() {
+  const pref = monthPrefix(ui.txMonth);
+  const q = ui.txSearch.trim().toLowerCase();
+  const filtered = state.transactions.filter(tx => {
+    if (!tx.date.startsWith(pref)) return false;
+    if (ui.txTypeFilter !== 'all' && tx.type !== ui.txTypeFilter) return false;
+    if (ui.txAccountFilter !== 'all' && tx.accountId !== ui.txAccountFilter && tx.toAccountId !== ui.txAccountFilter) return false;
+    if (q) {
+      const cat = (catById(tx.categoryId)?.name || '').toLowerCase();
+      const acc = (accById(tx.accountId)?.name || '').toLowerCase();
+      return tx.title.toLowerCase().includes(q) || (tx.note || '').toLowerCase().includes(q) || cat.includes(q) || acc.includes(q);
+    }
+    return true;
+  }).sort((a, b) => b.date.localeCompare(a.date));
+
+  const grouped = {};
+  for (const tx of filtered) { const k = tx.date.slice(0, 10); (grouped[k] = grouped[k] || []).push(tx); }
+  const days = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
+  return days.length ? days.map(day => `
+    <div class="col">
+      <div class="xs bold muted" style="padding:0 4px;">${fmtDateShort(day)}</div>
+      <div class="card divide">${grouped[day].map(t => renderTxRow(t, false)).join('')}</div>
+    </div>`).join('') : '<div class="card empty muted">Bu dönem için kayıt bulunamadı.</div>';
+}
+function renderTransactions() {
+  const tot = monthlyTotals(ui.txMonth);
+  return `
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <button class="icon-btn bold" style="font-size:18px;" onclick="shiftTxMonth(-1)">‹</button>
+        <span class="bold">${fmtMonthYear(ui.txMonth)}</span>
+        <button class="icon-btn bold" style="font-size:18px;" onclick="shiftTxMonth(1)">›</button>
+      </div>
+      <div class="grid-3" style="text-align:center;border-top:1px solid var(--card-bd);padding-top:10px;">
+        <div><div class="xs muted">Gelir</div><div class="xs extrabold green tabular">${fmtMoney(tot.income)}</div></div>
+        <div><div class="xs muted">Gider</div><div class="xs extrabold red tabular">${fmtMoney(tot.expense)}</div></div>
+        <div><div class="xs muted">Net</div><div class="xs extrabold tabular ${tot.net >= 0 ? 'green' : 'red'}">${fmtMoney(tot.net, { showPlus: true })}</div></div>
+      </div>
+    </div>
+    <input type="search" value="${esc(ui.txSearch)}" oninput="onTxSearchInput(this.value)" placeholder="Açıklama, kategori veya hesap ara..." />
+    <div class="h-scroll">
+      ${[['all','Tümü'],['income','Gelir'],['expense','Gider'],['transfer','Transfer']].map(([v, l]) =>
+        `<button class="chip ${ui.txTypeFilter === v ? 'active' : ''}" onclick="ui.txTypeFilter='${v}';render()">${l}</button>`
+      ).join('')}
+      ${state.accounts.map(a =>
+        `<button class="chip ${ui.txAccountFilter === a.id ? 'active-blue' : ''}" onclick="ui.txAccountFilter=ui.txAccountFilter==='${a.id}'?'all':'${a.id}';render()">${esc(a.name)}</button>`
+      ).join('')}
+    </div>
+    <div id="tx-list-container" class="col" style="gap:12px;">${buildTxListHtml()}</div>`;
+}
+
+// ---- Debts Screen (Focus-Safe Search + WhatsApp Share + Calendar Alarm!) ----
+function onDebtSearchInput(val) {
+  ui.debtSearch = val;
+  const el = document.getElementById('debt-list-container');
+  if (el) el.innerHTML = buildDebtListHtml();
+}
+function buildDebtListHtml() {
+  const q = ui.debtSearch.trim().toLowerCase();
+  const list = state.debts.filter(d => {
+    if (ui.debtTab === 'payable' && (d.isSettled || d.direction !== 'payable')) return false;
+    if (ui.debtTab === 'receivable' && (d.isSettled || d.direction !== 'receivable')) return false;
+    if (ui.debtTab === 'settled' && !d.isSettled) return false;
+    if (q) return d.personName.toLowerCase().includes(q) || (d.note || '').toLowerCase().includes(q);
+    return true;
+  });
+  return list.length ? list.map(d => {
+    const isPay = d.direction === 'payable';
+    const accent = d.isSettled ? '#16a34a' : (isPay ? '#dc2626' : '#16a34a');
+    const rem = debtRemaining(d);
+    const pct = d.totalAmount > 0 ? Math.min(100, Math.round(((d.paidAmount || 0) / d.totalAmount) * 100)) : 100;
+    const diff = daysUntil(d.dueDate);
+    let badge = isPay ? 'Ödeyeceğim' : 'Tahsil Edeceğim';
+    if (d.isSettled) badge = '<span class="green bold">✓ Kapandı</span>';
+    else if (diff !== null) {
+      if (diff < 0) badge = `<span class="red bold">${Math.abs(diff)} gün gecikti</span>`;
+      else if (diff === 0) badge = '<span class="amber bold">Bugün vade</span>';
+      else if (diff <= 7) badge = `<span class="amber bold">${diff} gün kaldı</span>`;
+      else badge = '<span class="muted">Vade: ' + fmtDateShort(d.dueDate) + '</span>';
+    }
+    return `
+      <div class="card card-pad col" style="gap:10px;">
+        <div class="row-between">
+          <button class="row grow" style="text-align:left;" onclick="openDebtDetailModal('${d.id}')">
+            <div class="tx-badge" style="border-radius:50%;background:${accent}20;color:${accent};">${esc((d.personName[0] || '?').toUpperCase())}</div>
+            <div class="grow">
+              <div class="bold truncate">${esc(d.personName)}</div>
+              <div class="xs">${badge}</div>
+            </div>
+          </button>
+          <div style="text-align:right;flex-shrink:0;">
+            <div class="extrabold tabular" style="color:${accent};">${fmtMoney(d.isSettled ? d.totalAmount : rem)}</div>
+            <div class="xs muted">${d.isSettled ? 'Tamamlandı' : 'Kalan'}</div>
+          </div>
+        </div>
+        <div class="progress"><div class="progress-fill" style="width:${pct}%;background:${accent};"></div></div>
+        <div class="row-between xs">
+          <span class="muted">Ödenen: ${fmtMoney(d.paidAmount || 0)} / ${fmtMoney(d.totalAmount)}</span>
+          <div class="row" style="gap:6px;">
+            <button class="chip" style="padding:4px 8px;" onclick="shareDebtSummary('${d.id}')" title="WhatsApp / Paylaş">📤</button>
+            ${!d.isSettled ? `<button onclick="openDebtPayModal('${d.id}')" style="background:${accent}18;color:${accent};padding:5px 10px;border-radius:10px;font-weight:700;">${isPay ? '+ Ödeme' : '+ Tahsil Et'}</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+  }).join('') : '<div class="card empty muted">Kayıt bulunamadı.</div>';
+}
+function renderDebts() {
+  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
+  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
+  return `
+    <div class="grid-2">
+      <div class="card card-pad"><div class="xs muted">Toplam Borcum</div><div class="extrabold red tabular" style="font-size:15px;margin-top:4px;">${fmtMoney(openPay)}</div></div>
+      <div class="card card-pad"><div class="xs muted">Toplam Alacağım</div><div class="extrabold green tabular" style="font-size:15px;margin-top:4px;">${fmtMoney(openRec)}</div></div>
+    </div>
+    <div class="row">
+      <div class="seg grow">
+        ${[['payable','Borçlarım'],['receivable','Alacaklarım'],['settled','Kapanan']].map(([k, l]) =>
+          `<button class="${ui.debtTab === k ? 'active' : 'muted'}" onclick="ui.debtTab='${k}';render()">${l}</button>`
+        ).join('')}
+      </div>
+      <button class="btn-primary" onclick="openDebtModal('${ui.debtTab === 'receivable' ? 'receivable' : 'payable'}')">+ Ekle</button>
+    </div>
+    <input type="search" value="${esc(ui.debtSearch)}" oninput="onDebtSearchInput(this.value)" placeholder="Kişi veya not ara..." />
+    <div id="debt-list-container" class="col" style="gap:10px;">${buildDebtListHtml()}</div>`;
+}
+
+async function shareDebtSummary(debtId) {
+  const d = state.debts.find(x => x.id === debtId); if (!d) return;
+  const isPay = d.direction === 'payable';
+  const lines = [
+    `📒 Kasa Defterim — ${isPay ? 'Borç' : 'Alacak'} Özeti`,
+    `Kişi: ${d.personName}`,
+    `Toplam: ${fmtMoney(d.totalAmount, { forceShow: true })}`,
+    `${isPay ? 'Ödenen' : 'Tahsil Edilen'}: ${fmtMoney(d.paidAmount || 0, { forceShow: true })}`,
+    `Kalan: ${fmtMoney(debtRemaining(d), { forceShow: true })}`,
+    ...(d.dueDate ? [`Vade: ${fmtDateShort(d.dueDate)}`] : []),
+    ...(d.note ? [`Not: ${d.note}`] : [])
+  ];
+  const text = lines.join('\n');
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'Kasa Defterim Ekstre', text });
+      return;
+    }
+  } catch (e) {}
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Özet kopyalandı — WhatsApp\'a yapıştırabilirsiniz.');
+  } catch (e) {
+    toast(text);
+  }
+}
+
+// ---- Assets Screen (Gold + FX) ----
+function renderAssets() {
+  return `
+    <div class="seg seg-2">
+      <button class="${ui.assetsSubTab === 'gold' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='gold';render()">🪙 Altın & Bilezik</button>
+      <button class="${ui.assetsSubTab === 'fx' ? 'active' : 'muted'}" onclick="ui.assetsSubTab='fx';render()">💱 Döviz ($ / € / £)</button>
+    </div>
+    ${ui.assetsSubTab === 'gold' ? renderGoldSection() : renderFxSection()}`;
+}
+
+function renderGoldSection() {
+  const sum = goldPortfolioSummary();
+  const items = state.goldItems;
+  const hasAnyPrice = GOLD_TYPES.some(t => goldUnitPrice(t.id) > 0);
+  const updated = state.goldPrices.updatedAt ? fmtDateShort(state.goldPrices.updatedAt) : 'Henüz girilmedi';
+
+  return `
+    <section class="hero-gold">
+      <div class="hero-top"><span style="opacity:.9;font-weight:700;">Toplam Altın & Bilezik Değeri</span><span class="hero-pill">${items.length} kayıt</span></div>
+      <div class="hero-amount">${fmtMoney(sum.totalValue)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Toplam Gram (Brüt / Has)</div><div class="hero-stat-val">${fmtGrams(sum.totalGrams)} <span style="opacity:.82;font-size:11px;">(${fmtGrams(sum.pureGrams)} has)</span></div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Tahmini Kâr / Zarar</div><div class="hero-stat-val" style="color:${sum.profit === null ? '#fef3c7' : (sum.profit >= 0 ? '#bbf7d0' : '#fecaca')};">${sum.profit === null ? 'Alış fiyatı yok' : (fmtMoney(sum.profit, { showPlus: true }) + ' (' + (sum.profitPct >= 0 ? '+' : '') + sum.profitPct.toFixed(1) + '%)')}</div></div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#b47312;" onclick="openGoldItemModal()">+ Altın / Bilezik Ekle</button>
+      <button id="btn-fetch-gold" class="btn-primary full" onclick="fetchLiveGoldAndFx()">↻ Fiyatları Güncelle</button>
+    </div>
+
+    ${!hasAnyPrice ? `
+      <button class="alert-box alert-amber row-between" onclick="fetchLiveGoldAndFx()">
+        <div class="grow"><div class="xs extrabold amber">Güncel altın fiyatlarını tek tıkla çekin</div><div class="xs muted" style="margin-top:2px;">"Fiyatları Güncelle" ile güncel ₺ altın fiyatlarını çekebilir veya "Elle Düzenle" ile kuyumcu fiyatınızı girebilirsiniz.</div></div>
+        <span class="bold">›</span>
+      </button>` : ''}
+
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <div><h2 class="sec-title">Güncel Altın Fiyatları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
+        <div class="row" style="gap:8px;">
+          <button class="btn-link" onclick="fetchLiveGoldAndFx()">↻ Güncelle</button>
+          <button class="btn-link" style="color:#b47312;" onclick="openGoldPricesModal()">Elle Düzenle</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        ${GOLD_TYPES.slice(0, 6).map(t => {
+          const p = goldUnitPrice(t.id);
+          return `<button onclick="openGoldPricesModal()" style="text-align:left;background:var(--soft);border-radius:13px;padding:9px 11px;"><div class="xs muted truncate">${t.shortLabel}</div><div class="bold tabular" style="margin-top:2px;">${p > 0 ? fmtMoney(p, { forceShow: true }) : '—'}</div></button>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="col" style="gap:8px;">
+      <div class="row-between"><h2 class="sec-title">Altın & Bilezik Varlıklarım</h2>${items.length ? '<button class="btn-link" onclick="exportGoldCsv()">CSV İndir</button>' : ''}</div>
+      ${items.length ? items.map(item => {
+        const t = goldTypeById(item.typeId), curVal = goldItemCurrentValue(item), cost = goldItemCost(item), profit = cost > 0 ? (curVal - cost) : null;
+        const totalGr = goldItemTotalGrams(item);
+        const qtyText = t.unit === 'gr' ? ((Number(item.count || 1) > 1 ? (item.count + ' adet × ' + fmtGrams(item.grams) + ' = ') : '') + fmtGrams(totalGr)) : (item.count + ' adet (' + fmtGrams(totalGr) + ')');
+        return `
+          <div class="card card-pad col" style="gap:8px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openGoldItemModal('${item.id}')">
+                <div class="tx-badge" style="background:rgba(217,119,6,0.16);color:#b45309;font-size:17px;">🪙</div>
+                <div class="grow"><div class="bold truncate">${esc(item.title || t.label)}</div><div class="xs muted truncate">${t.shortLabel} • ${qtyText}</div>${item.note ? `<div class="xs muted truncate" style="font-style:italic;">${esc(item.note)}</div>` : ''}</div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular amber">${fmtMoney(curVal)}</div>
+                ${profit !== null ? `<div class="xs bold tabular ${profit >= 0 ? 'green' : 'red'}">${fmtMoney(profit, { showPlus: true })}</div>` : `<div class="xs muted">${fmtDateShort(item.date)}</div>`}
+              </div>
+            </div>
+            <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+              <span class="muted">${cost > 0 ? ('Alış: ' + fmtMoney(cost)) : ('Birim: ' + (goldUnitPrice(item.typeId) > 0 ? fmtMoney(goldUnitPrice(item.typeId), { forceShow: true }) : '—'))}</span>
+              <div class="row" style="gap:6px;">
+                <button class="chip" onclick="openGoldItemModal('${item.id}')">Düzenle</button>
+                <button onclick="openGoldSellModal('${item.id}')" style="background:rgba(22,163,74,0.15);color:#16a34a;padding:5px 10px;border-radius:10px;font-weight:700;">Bozdur / Sat</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('') : '<div class="card empty"><div class="bold">Henüz altın veya bilezik kaydı yok</div><div class="xs muted" style="margin-top:4px;">Gram, çeyrek, yarım, tam, ata veya 22 ayar bileziklerinizi ekleyebilirsiniz.</div></div>'}
+    </div>`;
+}
+
+function renderFxSection() {
+  const sum = fxPortfolioSummary();
+  const items = state.fxItems;
+  const updated = state.fxRates.updatedAt ? fmtDateShort(state.fxRates.updatedAt) : 'Henüz girilmedi';
+
+  return `
+    <section class="hero-fx">
+      <div class="hero-top"><span style="opacity:.9;font-weight:700;">Toplam Döviz Portföyü</span><span class="hero-pill">${items.length} kayıt</span></div>
+      <div class="hero-amount">${fmtMoney(sum.totalValue)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-lbl">Döviz Dağılımı</div><div class="hero-stat-val truncate">${Object.keys(sum.byCode).length ? Object.entries(sum.byCode).map(([k, v]) => v.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' ' + k).join(' • ') : 'Kayıt yok'}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">Tahmini Kâr / Zarar</div><div class="hero-stat-val" style="color:${sum.profit === null ? '#dbeafe' : (sum.profit >= 0 ? '#bbf7d0' : '#fecaca')};">${sum.profit === null ? 'Alış kuru yok' : (fmtMoney(sum.profit, { showPlus: true }) + ' (' + (sum.profitPct >= 0 ? '+' : '') + sum.profitPct.toFixed(1) + '%)')}</div></div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <button class="btn-primary full" style="background:#2563eb;" onclick="openFxItemModal()">+ Döviz Ekle</button>
+      <button id="btn-fetch-fx" class="btn-primary full" onclick="fetchLiveGoldAndFx()">↻ Kurları Güncelle</button>
+    </div>
+
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <div><h2 class="sec-title">Güncel Döviz Kurları</h2><div class="xs muted">Son güncelleme: ${updated}</div></div>
+        <div class="row" style="gap:8px;">
+          <button class="btn-link" onclick="fetchLiveGoldAndFx()">↻ Güncelle</button>
+          <button class="btn-link" style="color:#2563eb;" onclick="openFxRatesModal()">Elle Düzenle</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        ${FX_CURRENCIES.map(c => {
+          const r = fxRate(c.code);
+          return `<button onclick="openFxRatesModal()" style="text-align:left;background:var(--soft);border-radius:13px;padding:9px 11px;"><div class="xs muted">${c.flag} 1 ${c.code}</div><div class="bold tabular" style="margin-top:2px;">${r > 0 ? fmtMoney(r, { forceShow: true }) : '—'}</div></button>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="col" style="gap:8px;">
+      <div class="row-between"><h2 class="sec-title">Döviz Varlıklarım</h2>${items.length ? '<button class="btn-link" onclick="exportFxCsv()">CSV İndir</button>' : ''}</div>
+      ${items.length ? items.map(item => {
+        const info = fxInfo(item.code), curVal = fxItemValue(item), cost = fxItemCost(item), profit = cost > 0 ? (curVal - cost) : null;
+        return `
+          <div class="card card-pad col" style="gap:8px;">
+            <div class="row-between">
+              <button class="row grow" style="text-align:left;" onclick="openFxItemModal('${item.id}')">
+                <div class="tx-badge" style="background:rgba(37,99,235,0.14);color:#2563eb;font-size:18px;">${info.flag}</div>
+                <div class="grow"><div class="bold truncate">${esc(item.title || info.label)}</div><div class="xs muted">${Number(item.amount).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${item.code}${item.note ? ' • ' + esc(item.note) : ''}</div></div>
+              </button>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="extrabold tabular blue">${fmtMoney(curVal)}</div>
+                ${profit !== null ? `<div class="xs bold tabular ${profit >= 0 ? 'green' : 'red'}">${fmtMoney(profit, { showPlus: true })}</div>` : `<div class="xs muted">${fmtDateShort(item.date)}</div>`}
+              </div>
+            </div>
+            <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+              <span class="muted">${cost > 0 ? ('Alış kuru: ' + fmtMoney(item.buyRate, { forceShow: true })) : ('Güncel kur: ' + (fxRate(item.code) > 0 ? fmtMoney(fxRate(item.code), { forceShow: true }) : '—'))}</span>
+              <div class="row" style="gap:6px;">
+                <button class="chip" onclick="openFxItemModal('${item.id}')">Düzenle</button>
+                <button onclick="openFxSellModal('${item.id}')" style="background:rgba(22,163,74,0.15);color:#16a34a;padding:5px 10px;border-radius:10px;font-weight:700;">Bozdur</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('') : '<div class="card empty"><div class="bold">Henüz döviz kaydı yok</div><div class="xs muted" style="margin-top:4px;">USD, EUR, GBP veya CHF birikimlerinizi ekleyip canlı kurla takip edebilirsiniz.</div></div>'}
+    </div>`;
+}
+
+// ---- Reports Screen ----
+function shiftReportMonth(d) { ui.reportMonth = new Date(ui.reportMonth.getFullYear(), ui.reportMonth.getMonth() + d, 1); render(); }
+function renderReports() {
+  const tot = monthlyTotals(ui.reportMonth);
+  const buds = budgetStatuses(ui.reportMonth);
+  const pref = monthPrefix(ui.reportMonth);
+  const byCat = {}; let catGrand = 0;
+  for (const tx of state.transactions) {
+    if (tx.type !== ui.reportChartType || !tx.date.startsWith(pref)) continue;
+    const cid = tx.categoryId || '_other';
+    byCat[cid] = (byCat[cid] || 0) + tx.amount;
+    catGrand += tx.amount;
+  }
+  const breakdown = Object.entries(byCat).map(([cid, amount]) => {
+    const cat = catById(cid) || { name: 'Diğer', color: '#64748b' };
+    return { name: cat.name, color: cat.color, amount, pct: catGrand > 0 ? (amount / catGrand) * 100 : 0 };
+  }).sort((a, b) => b.amount - a.amount);
+
+  let donut = '';
+  if (breakdown.length) {
+    const r = 64, circ = 2 * Math.PI * r; let off = 0;
+    const segs = breakdown.map(it => {
+      const len = (it.pct / 100) * circ;
+      const el = `<circle cx="90" cy="90" r="${r}" fill="none" stroke="${it.color}" stroke-width="24" stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" />`;
+      off += len; return el;
+    }).join('');
+    donut = `<div style="display:flex;justify-content:center;padding:6px 0;"><svg width="180" height="180" viewBox="0 0 180 180">${segs}<text x="90" y="84" text-anchor="middle" fill="#6b7280" font-size="12">Toplam</text><text x="90" y="102" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">${fmtMoney(catGrand)}</text></svg></div>`;
+  }
+  const pts = []; let maxV = 0;
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(ui.reportMonth.getFullYear(), ui.reportMonth.getMonth() - i, 1);
+    const t = monthlyTotals(d);
+    maxV = Math.max(maxV, t.income, t.expense);
+    pts.push({ label: SHORT_MONTHS_TR[d.getMonth()], income: t.income, expense: t.expense });
+  }
+  if (maxV <= 0) maxV = 1000;
+  const bars = `<svg viewBox="0 0 330 155" style="width:100%;height:155px;">${pts.map((p, i) => {
+    const x = 14 + i * 52, h1 = Math.max(2, (p.income / maxV) * 110), h2 = Math.max(2, (p.expense / maxV) * 110);
+    return `<rect x="${x}" y="${125 - h1}" width="16" height="${h1}" rx="4" fill="#16a34a" /><rect x="${x + 19}" y="${125 - h2}" width="16" height="${h2}" rx="4" fill="#dc2626" /><text x="${x + 17}" y="145" text-anchor="middle" fill="#6b7280" font-size="12" font-weight="600">${p.label}</text>`;
+  }).join('')}</svg>`;
+
+  return `
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <button class="icon-btn bold" style="font-size:18px;" onclick="shiftReportMonth(-1)">‹</button>
+        <span class="bold">${fmtMonthYear(ui.reportMonth)}</span>
+        <button class="icon-btn bold" style="font-size:18px;" onclick="shiftReportMonth(1)">›</button>
+      </div>
+      <div class="grid-3" style="text-align:center;border-top:1px solid var(--card-bd);padding-top:10px;">
+        <div><div class="xs muted">Gelir</div><div class="xs extrabold green tabular">${fmtMoney(tot.income)}</div></div>
+        <div><div class="xs muted">Gider</div><div class="xs extrabold red tabular">${fmtMoney(tot.expense)}</div></div>
+        <div><div class="xs muted">Tasarruf</div><div class="xs extrabold tabular ${tot.net >= 0 ? 'green' : 'red'}">${fmtMoney(tot.net, { showPlus: true })}</div></div>
+      </div>
+    </div>
+
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between"><h2 class="sec-title">Aylık Bütçe Limitleri</h2><button class="btn-link" onclick="openBudgetModal()">+ Limit Ekle</button></div>
+      ${buds.length ? buds.map(s => {
+        const c = s.isExceeded ? '#dc2626' : s.isWarning ? '#d97706' : '#16a34a';
+        return `<button style="text-align:left;width:100%;" class="col" onclick="openBudgetModal('${s.budget.id}')">
+          <div class="row-between xs"><span class="bold">${esc(s.title)}</span><span class="bold" style="color:${c};background:${c}20;padding:2px 8px;border-radius:99px;">${s.isExceeded ? 'Aşıldı ' : ''}%${Math.round(s.percent)}</span></div>
+          <div class="progress"><div class="progress-fill" style="width:${Math.min(100, s.percent)}%;background:${c};"></div></div>
+          <div class="row-between xs muted"><span>Harcanan: ${fmtMoney(s.spent)}</span><span class="${s.remaining < 0 ? 'red bold' : ''}">${s.remaining >= 0 ? 'Kalan: ' + fmtMoney(s.remaining) : 'Aşım: ' + fmtMoney(Math.abs(s.remaining))}</span></div>
+        </button>`;
+      }).join('') : '<div class="xs muted">Genel veya kategori bazlı aylık harcama limiti ekleyerek bütçenizi aşmadan uyarı alabilirsiniz.</div>'}
+    </div>
+
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between">
+        <h2 class="sec-title">Kategori Dağılımı</h2>
+        <div class="row" style="gap:4px;">
+          <button class="chip ${ui.reportChartType === 'expense' ? 'active' : ''}" onclick="ui.reportChartType='expense';render()">Gider</button>
+          <button class="chip ${ui.reportChartType === 'income' ? 'active' : ''}" onclick="ui.reportChartType='income';render()">Gelir</button>
+        </div>
+      </div>
+      ${breakdown.length ? donut + breakdown.map(it => `
+        <div class="col" style="gap:4px;">
+          <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${it.color};"></span>${esc(it.name)}</span><span class="bold tabular">${it.pct.toFixed(1)}% • ${fmtMoney(it.amount)}</span></div>
+          <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${it.pct}%;background:${it.color};"></div></div>
+        </div>`).join('') : '<div class="xs muted" style="text-align:center;padding:12px;">Bu ay için kayıt bulunmuyor.</div>'}
+    </div>
+
+    <div class="card card-pad col">
+      <div class="row-between"><h2 class="sec-title">Son 6 Ay Gelir / Gider</h2><div class="row xs"><span class="row" style="gap:4px;"><span class="dot" style="background:#16a34a;"></span>Gelir</span><span class="row" style="gap:4px;"><span class="dot" style="background:#dc2626;"></span>Gider</span></div></div>
+      ${bars}
+    </div>`;
+}
+
+// ---- Settings Screen ----
+function renderSettings() {
+  const pinOn = !!state.settings.pinHash;
+  const theme = state.settings.theme || 'system';
+  return `
+    <div class="col">
+      <div class="row-between"><h2 class="sec-title">Kasalar & Kredi Kartları</h2><button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button></div>
+      <div class="card divide">
+        ${state.accounts.map(a => `
+          <button class="list-btn" onclick="openAccountModal('${a.id}')">
+            <div>
+              <div class="row bold" style="gap:8px;"><span class="dot" style="background:${a.color};"></span>${esc(a.name)}</div>
+              <div class="xs muted">${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}${a.type === 'credit_card' && a.dueDay ? (' • Son ödeme: her ayın ' + a.dueDay + '\'i') : ''}</div>
+            </div>
+            <div class="extrabold tabular">${fmtMoney(accountBalance(a.id))}</div>
+          </button>`).join('')}
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Planlama, Kategoriler & Varlıklar</h2>
+      <div class="card divide">
+        <button class="list-btn" onclick="switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openRecurringModal()"><div><div class="bold">Sabit Ödemeler & Abonelikler</div><div class="xs muted">${state.recurring.length ? state.recurring.filter(r => r.active).length + ' aktif kayıt' : 'Kira, fatura, abonelik, maaş tanımla'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openBudgetModal()"><div><div class="bold">Aylık Bütçe Limiti Ekle</div><div class="xs muted">${state.budgets.length ? state.budgets.length + ' tanımlı limit' : 'Genel veya kategori bazlı sınır'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openCategoryManagerModal()"><div><div class="bold">Kategorileri Yönet</div><div class="xs muted">${state.categories.length} kategori (özel ekle / sil)</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openTemplateManagerModal()"><div><div class="bold">Hızlı Şablonları Yönet</div><div class="xs muted">${state.templates.length} tek dokunuşluk şablon</div></div><span class="bold">›</span></button>
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Bildirimler & iPhone Hatırlatıcıları</h2>
+      <div class="card divide">
+        <div class="list-btn">
+          <div><div class="bold">Uygulama Bildirimleri & İkon Rozeti</div><div class="xs muted">${state.settings.notificationsEnabled ? 'Aktif — vade & bütçe uyarıları gösterilir' : 'Kapalı — uygulama içi bildirim & rozet'}</div></div>
+          <button class="${state.settings.notificationsEnabled ? 'btn-danger-soft' : 'btn-primary'}" onclick="toggleNotifications()">${state.settings.notificationsEnabled ? 'Kapat' : 'Aç'}</button>
+        </div>
+        <button class="list-btn" onclick="exportAllRemindersToCalendar()">
+          <div><div class="bold">🔔 Tüm Vadeleri iPhone Takvime Aktar (.ics)</div><div class="xs muted">Uygulama kapalıyken bile iPhone kilit ekranında çalan yerli alarm ekler</div></div>
+          <span class="xs extrabold" style="color:#0f6b5b;">Aktar</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Yedekleme & Dışa Aktarma</h2>
+      <div class="card divide">
+        <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">Tüm hesap, işlem, borç, bütçe, altın ve döviz</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
+        <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Eski veya yeni yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
+        <button class="list-btn" onclick="exportTransactionsCsv()"><div><div class="bold">İşlemleri CSV (Excel) İndir</div><div class="xs muted">Gelir, gider ve transfer tablosu</div></div><span class="xs extrabold green">CSV</span></button>
+        <button class="list-btn" onclick="exportDebtsCsv()"><div><div class="bold">Borç & Alacakları CSV İndir</div><div class="xs muted">Kişi bazlı vade ve kalan raporu</div></div><span class="xs extrabold amber">CSV</span></button>
+        <button class="list-btn" onclick="exportGoldCsv()"><div><div class="bold">Altın & Bilezikleri CSV İndir</div><div class="xs muted">Gram, has gram, değer ve kâr/zarar</div></div><span class="xs extrabold amber">CSV</span></button>
+        <button class="list-btn" onclick="exportFxCsv()"><div><div class="bold">Döviz Portföyünü CSV İndir</div><div class="xs muted">USD, EUR, GBP, CHF tablosu</div></div><span class="xs extrabold blue">CSV</span></button>
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Görünüm, Güvenlik & Güncelleme</h2>
+      <div class="card card-pad col" style="gap:14px;">
+        <div>
+          <div class="field-lbl">Tema</div>
+          <div class="seg">
+            ${[['system','Sistem'],['light','Açık'],['dark','Koyu']].map(([k, l]) =>
+              `<button class="${theme === k ? 'active' : 'muted'}" onclick="state.settings.theme='${k}';saveState();render()">${l}</button>`
+            ).join('')}
+          </div>
+        </div>
+        <div style="border-top:1px solid var(--card-bd);padding-top:12px;">
+          <div class="field-lbl">Para Birimi</div>
+          <div class="row">${['₺','$','€','£'].map(s => `<button class="chip ${state.settings.currency === s ? 'active' : ''}" onclick="state.settings.currency='${s}';saveState();render()">${s}</button>`).join('')}</div>
+        </div>
+        <div style="border-top:1px solid var(--card-bd);padding-top:12px;" class="row-between">
+          <div><div class="bold">4 Haneli PIN Kilidi</div><div class="xs muted">${pinOn ? 'Aktif — açılışta PIN sorulur' : 'Kapalı — isteğe bağlı koruma'}</div></div>
+          <button class="${pinOn ? 'btn-danger-soft' : 'btn-primary'}" onclick="startPinFlow('${pinOn ? 'disable' : 'setup'}')">${pinOn ? 'Kapat' : 'Etkinleştir'}</button>
+        </div>
+        <div style="border-top:1px solid var(--card-bd);padding-top:12px;" class="row-between">
+          <div><div class="bold">Uygulamayı Güncelle (${APP_VERSION})</div><div class="xs muted">İnternet varsa veriler silinmeden en son sürümü yükle</div></div>
+          <button class="btn-primary" onclick="checkAppUpdate()">↻ Güncelle</button>
+        </div>
+        <div style="border-top:1px solid var(--card-bd);padding-top:12px;" class="row-between">
+          <div><div class="bold red">Tüm Verileri Sıfırla</div><div class="xs muted">Tüm kayıtları sil ve temiz başlangıç yap</div></div>
+          <button class="btn-danger-soft" onclick="openResetConfirmModal()">Sıfırla</button>
+        </div>
+      </div>
+    </div>
+    <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim ${APP_VERSION} • %100 Yerel & Çevrimdışı</div>`;
+}
+
+// ---- Modals Core ----
+function showModal(html) { document.getElementById('modal-panel').innerHTML = html; document.getElementById('modal-root').classList.add('open'); }
+function closeModal() { document.getElementById('modal-root').classList.remove('open'); }
+
+// ---- Transaction Modal (with Installments / Taksit!) ----
+function openTxModal(defaultType, editId) {
+  const tx = editId ? state.transactions.find(t => t.id === editId) : null;
+  renderTxModalContent(tx ? tx.type : (defaultType || 'expense'), tx);
+}
+function renderTxModalContent(type, tx) {
+  const cats = state.categories.filter(c => c.type === (type === 'income' ? 'income' : 'expense'));
+  const accOpts = state.accounts.map(a => `<option value="${a.id}" ${(tx ? tx.accountId : (state.accounts[0] && state.accounts[0].id)) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  const toAccOpts = state.accounts.map(a => `<option value="${a.id}" ${(tx ? tx.toAccountId : ((state.accounts[1] || state.accounts[0])?.id)) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  const catOpts = cats.map(c => `<option value="${c.id}" ${(tx ? tx.categoryId : (cats[0] && cats[0].id)) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const txLookup = tx ? `state.transactions.find(t=>t.id==='${tx.id}')||null` : 'null';
+
+  showModal(`
+    <form onsubmit="submitTx(event,'${tx ? tx.id : ''}')" class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${tx ? 'İşlemi Düzenle' : 'Yeni İşlem'}</h3>
+        <div class="row" style="gap:6px;">
+          ${tx ? `<button type="button" class="btn-danger-soft" onclick="deleteTx('${tx.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <input type="hidden" id="tx-type" value="${type}" />
+      <div class="seg">
+        ${[['expense','Gider'],['income','Gelir'],['transfer','Transfer']].map(([k, l]) =>
+          `<button type="button" class="${type === k ? 'active' : ''}" onclick="renderTxModalContent('${k}',${txLookup})">${l}</button>`
+        ).join('')}
+      </div>
+      <div><label class="field-lbl">Toplam Tutar (${state.settings.currency})</label><input id="tx-amount" type="text" inputmode="decimal" required value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00" style="font-size:20px;font-weight:800;" /></div>
+      <div><label class="field-lbl">Açıklama / Başlık</label><input id="tx-title" type="text" value="${esc(tx ? tx.title : '')}" placeholder="Örn: Market alışverişi, Telefon taksidi" /></div>
+      <div><label class="field-lbl">${type === 'transfer' ? 'Gönderen Hesap' : 'Hesap / Kasa'}</label><select id="tx-acc">${accOpts}</select></div>
+      ${type === 'transfer'
+        ? `<div><label class="field-lbl">Alan Hesap</label><select id="tx-to-acc">${toAccOpts}</select></div>`
+        : `<div><label class="field-lbl">Kategori</label><select id="tx-cat">${catOpts}</select></div>`}
+      ${(!tx && type === 'expense') ? `
+        <div>
+          <label class="field-lbl">Taksit Sayısı (isteğe bağlı — gelecek aylara otomatik böler)</label>
+          <select id="tx-inst">
+            <option value="1" selected>Peşin (Tek Çekim)</option>
+            ${[2,3,4,5,6,8,9,10,12,18,24].map(n => `<option value="${n}">${n} Taksit (aylık eşit bölünür)</option>`).join('')}
+          </select>
+        </div>` : ''}
+      <div class="grid-2">
+        <div><label class="field-lbl">Tarih</label><input id="tx-date" type="date" value="${tx ? tx.date.slice(0, 10) : todayISO()}" /></div>
+        <div><label class="field-lbl">Not</label><input id="tx-note" type="text" value="${esc(tx ? tx.note : '')}" placeholder="İsteğe bağlı" /></div>
+      </div>
+      <button type="submit" class="btn-primary full">Kaydet</button>
+    </form>`);
+}
+function submitTx(e, editId) {
+  e.preventDefault();
+  const type = document.getElementById('tx-type').value;
+  const amount = parseAmount(document.getElementById('tx-amount').value);
+  if (!amount || amount <= 0) return toast('Geçerli bir tutar girin.');
+  const accountId = document.getElementById('tx-acc').value;
+  const toAccountId = type === 'transfer' ? document.getElementById('tx-to-acc').value : null;
+  if (type === 'transfer' && toAccountId === accountId) return toast('Farklı bir hedef hesap seçin.');
+  const categoryId = type === 'transfer' ? null : document.getElementById('tx-cat').value;
+  let title = document.getElementById('tx-title').value.trim();
+  if (!title) title = type === 'transfer' ? ((accById(accountId)?.name || 'Hesap') + ' → ' + (accById(toAccountId)?.name || 'Hesap')) : (catById(categoryId)?.name || 'İşlem');
+  const date = document.getElementById('tx-date').value || todayISO();
+  const note = document.getElementById('tx-note').value.trim();
+  const instEl = document.getElementById('tx-inst');
+  const instCount = (!editId && type === 'expense' && instEl) ? Math.max(1, Number(instEl.value) || 1) : 1;
+
+  if (editId) {
+    const i = state.transactions.findIndex(t => t.id === editId);
+    if (i >= 0) state.transactions[i] = Object.assign({}, state.transactions[i], { type, amount, accountId, toAccountId, categoryId, title, date, note });
+  } else if (instCount > 1) {
+    const perInst = Math.round((amount / instCount) * 100) / 100;
+    for (let k = 0; k < instCount; k++) {
+      const amt = (k === instCount - 1) ? Number((amount - perInst * (instCount - 1)).toFixed(2)) : perInst;
+      state.transactions.unshift({
+        id: uid('tx'), type, amount: amt, accountId, toAccountId: null, categoryId,
+        title: `${title} (${k + 1}/${instCount} Taksit)`,
+        note: note || `Toplam ${fmtMoney(amount, { forceShow: true })} / ${instCount} taksit`,
+        date: addMonthsISO(date, k)
+      });
+    }
+    toast(`${instCount} taksit (${fmtMoney(perInst, { forceShow: true })}/ay) oluşturuldu.`);
+  } else {
+    state.transactions.unshift({ id: uid('tx'), type, amount, accountId, toAccountId, categoryId, title, date, note });
+    toast('İşlem kaydedildi.');
+  }
+  saveState(); closeModal(); render();
+}
+function deleteTx(id) { state.transactions = state.transactions.filter(t => t.id !== id); saveState(); closeModal(); render(); toast('İşlem silindi.'); }
+
+// ---- Account Modal (with Credit Card Limit & Statement/Due Days!) ----
+function openAccountModal(editId) {
+  const acc = editId ? state.accounts.find(a => a.id === editId) : null;
+  renderAccountModalContent(acc ? acc.type : 'cash', acc);
+}
+function renderAccountModalContent(type, acc) {
+  const accLookup = acc ? `state.accounts.find(a=>a.id==='${acc.id}')||null` : 'null';
+  const isCard = type === 'credit_card';
+  showModal(`
+    <form onsubmit="submitAccount(event,'${acc ? acc.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${acc ? 'Hesabı Düzenle' : 'Yeni Hesap / Kasa'}</h3>
+        <div class="row" style="gap:6px;">
+          ${acc && state.accounts.length > 1 ? `<button type="button" class="btn-danger-soft" onclick="deleteAccount('${acc.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div><label class="field-lbl">Hesap Adı</label><input id="acc-name" required value="${esc(acc ? acc.name : '')}" placeholder="Örn: Cüzdan, Garanti, Bonus Kart" /></div>
+      <div><label class="field-lbl">Hesap Türü</label><select id="acc-type" onchange="renderAccountModalContent(this.value,${accLookup})">${Object.entries(ACCOUNT_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Açılış Bakiyesi (${state.settings.currency})</label><input id="acc-bal" type="text" inputmode="decimal" value="${acc ? String(acc.initialBalance || 0).replace('.', ',') : '0'}" placeholder="${isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0'}" /></div>
+      ${isCard ? `
+        <div><label class="field-lbl">Kredi Kartı Limiti (${state.settings.currency})</label><input id="acc-limit" type="text" inputmode="decimal" value="${acc && acc.creditLimit ? String(acc.creditLimit).replace('.', ',') : ''}" placeholder="Örn: 100.000" /></div>
+        <div class="grid-2">
+          <div><label class="field-lbl">Hesap Kesim Günü (1-31)</label><input id="acc-stmt" type="number" min="1" max="31" value="${acc && acc.statementDay ? acc.statementDay : ''}" placeholder="Örn: 15" /></div>
+          <div><label class="field-lbl">Son Ödeme Günü (1-31)</label><input id="acc-due" type="number" min="1" max="31" value="${acc && acc.dueDay ? acc.dueDay : ''}" placeholder="Örn: 25" /></div>
+        </div>` : ''}
+      <div><label class="field-lbl">Renk</label><select id="acc-color">${[['#0f6b5b','Zümrüt'],['#2563eb','Mavi'],['#7c3aed','Mor'],['#16a34a','Yeşil'],['#ea580c','Turuncu'],['#dc2626','Kırmızı']].map(([h, l]) => `<option value="${h}" ${(acc ? acc.color : '#0f6b5b') === h ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <button type="submit" class="btn-primary full">Kaydet</button>
+    </form>`);
+}
+function submitAccount(e, editId) {
+  e.preventDefault();
+  const name = document.getElementById('acc-name').value.trim();
+  const type = document.getElementById('acc-type').value;
+  const initialBalance = parseAmount(document.getElementById('acc-bal').value) || 0;
+  const color = document.getElementById('acc-color').value;
+  const limitEl = document.getElementById('acc-limit');
+  const stmtEl = document.getElementById('acc-stmt');
+  const dueEl = document.getElementById('acc-due');
+  const creditLimit = (type === 'credit_card' && limitEl) ? (parseAmount(limitEl.value) || 0) : 0;
+  const statementDay = (type === 'credit_card' && stmtEl && stmtEl.value) ? Math.min(31, Math.max(1, Number(stmtEl.value))) : null;
+  const dueDay = (type === 'credit_card' && dueEl && dueEl.value) ? Math.min(31, Math.max(1, Number(dueEl.value))) : null;
+  if (!name) return;
+  if (editId) {
+    const i = state.accounts.findIndex(a => a.id === editId);
+    if (i >= 0) state.accounts[i] = Object.assign({}, state.accounts[i], { name, type, initialBalance, color, creditLimit, statementDay, dueDay });
+  } else state.accounts.push({ id: uid('acc'), name, type, initialBalance, color, creditLimit, statementDay, dueDay });
+  saveState(); closeModal(); render(); toast('Hesap kaydedildi.');
+}
+function deleteAccount(id) {
+  if (state.accounts.length <= 1) return;
+  state.accounts = state.accounts.filter(a => a.id !== id);
+  state.transactions = state.transactions.filter(t => t.accountId !== id && t.toAccountId !== id);
+  saveState(); closeModal(); render(); toast('Hesap silindi.');
+}
+
+// ---- Debt Modals ----
+function openDebtModal(defaultDir, editId) {
+  const d = editId ? state.debts.find(x => x.id === editId) : null;
+  const dir = d ? d.direction : (defaultDir || 'payable');
+  showModal(`
+    <form onsubmit="submitDebt(event,'${d ? d.id : ''}')" class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${d ? 'Borç/Alacak Düzenle' : 'Yeni Borç / Alacak'}</h3>
+        <div class="row" style="gap:6px;">
+          ${d ? `<button type="button" class="btn-danger-soft" onclick="deleteDebt('${d.id}')">Sil</button>` : ''}
+          <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+        </div>
+      </div>
+      <div><label class="field-lbl">Tür</label><select id="debt-dir"><option value="payable" ${dir === 'payable' ? 'selected' : ''}>Borcum (Ödeyeceğim)</option><option value="receivable" ${dir === 'receivable' ? 'selected' : ''}>Alacağım (Tahsil Edeceğim)</option></select></div>
+      <div><label class="field-lbl">Kişi / Kurum Adı</label><input id="debt-person" required value="${esc(d ? d.personName : '')}" placeholder="Örn: Ahmet Yılmaz" /></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Toplam Tutar (${state.settings.currency})</label><input id="debt-total" required type="text" inputmode="decimal" value="${d ? String(d.totalAmount).replace('.', ',') : ''}" placeholder="0,00" /></div>
+        <div><label class="field-lbl">Vade Tarihi</label><input id="debt-due" type="date" value="${d && d.dueDate ? d.dueDate : ''}" /></div>
+      </div>
+      <div><label class="field-lbl">Not / Telefon</label><input id="debt-note" value="${esc(d ? d.note : '')}" placeholder="İsteğe bağlı" /></div>
+      <button type="submit" class="btn-primary full">Kaydet</button>
+    </form>`);
+}
+function submitDebt(e, editId) {
+  e.preventDefault();
+  const direction = document.getElementById('debt-dir').value;
+  const personName = document.getElementById('debt-person').value.trim();
+  const totalAmount = parseAmount(document.getElementById('debt-total').value);
+  const dueDate = document.getElementById('debt-due').value || null;
+  const note = document.getElementById('debt-note').value.trim();
+  if (!personName || !totalAmount || totalAmount <= 0) return toast('Geçerli kişi ve tutar girin.');
+  if (editId) {
+    const i = state.debts.findIndex(x => x.id === editId);
+    if (i >= 0) {
+      const paid = state.debts[i].paidAmount || 0;
+      state.debts[i] = Object.assign({}, state.debts[i], { direction, personName, totalAmount, dueDate, note, isSettled: (totalAmount - paid) <= 0.005 });
+    }
+  } else state.debts.unshift({ id: uid('debt'), direction, personName, totalAmount, paidAmount: 0, dueDate, note, isSettled: false, payments: [] });
+  saveState(); closeModal(); render(); toast('Borç/Alacak kaydedildi.');
+}
+function deleteDebt(id) { state.debts = state.debts.filter(d => d.id !== id); saveState(); closeModal(); render(); toast('Kayıt silindi.'); }
+
+function openDebtPayModal(debtId) {
+  const d = state.debts.find(x => x.id === debtId); if (!d) return;
+  const rem = debtRemaining(d), isPay = d.direction === 'payable';
+  showModal(`
+    <form onsubmit="submitDebtPay(event,'${d.id}')" class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${isPay ? 'Ödeme Ekle' : 'Tahsilat Ekle'} • ${esc(d.personName)}</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <div class="xs muted">Kalan: <strong>${fmtMoney(rem, { forceShow: true })}</strong></div>
+      <div><label class="field-lbl">Tutar (kısmi veya tam)</label><input id="dp-amount" required type="text" inputmode="decimal" value="${rem.toFixed(2).replace('.', ',')}" style="font-size:18px;font-weight:800;" /></div>
+      <label class="row xs bold"><input id="dp-reflect" type="checkbox" checked /> ${isPay ? 'Kasadan gider olarak düş' : 'Kasaya gelir olarak ekle'}</label>
+      <div><label class="field-lbl">İlgili Hesap / Kasa</label><select id="dp-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Not</label><input id="dp-note" placeholder="Örn: 1. taksit" /></div>
+      <button type="submit" class="btn-primary full">Kaydet</button>
+    </form>`);
+}
+function submitDebtPay(e, debtId) {
+  e.preventDefault();
+  const d = state.debts.find(x => x.id === debtId); if (!d) return;
+  const amount = parseAmount(document.getElementById('dp-amount').value);
+  if (!amount || amount <= 0) return toast('Geçerli tutar girin.');
+  const reflect = document.getElementById('dp-reflect').checked;
+  const accountId = document.getElementById('dp-acc').value;
+  const note = document.getElementById('dp-note').value.trim();
+  const isPay = d.direction === 'payable';
+  let txId = null;
+  if (reflect && accountId) {
+    txId = uid('tx');
+    state.transactions.unshift({
+      id: txId, type: isPay ? 'expense' : 'income', amount, accountId, toAccountId: null,
+      categoryId: isPay ? 'c_debt_pay' : 'c_collect',
+      title: (isPay ? 'Borç Ödemesi: ' : 'Alacak Tahsilatı: ') + d.personName,
+      note: note || d.note || '', date: todayISO()
+    });
+  }
+  d.payments = d.payments || [];
+  d.payments.unshift({ id: uid('dp'), amount, date: todayISO(), accountId: reflect ? accountId : null, txId, note });
+  d.paidAmount = (d.paidAmount || 0) + amount;
+  d.isSettled = (d.totalAmount - d.paidAmount) <= 0.005;
+  saveState(); closeModal(); render(); toast(isPay ? 'Ödeme işlendi.' : 'Tahsilat işlendi.');
+}
+function openDebtDetailModal(debtId) {
+  const d = state.debts.find(x => x.id === debtId); if (!d) return;
+  const pays = d.payments || [];
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${esc(d.personName)}</h3><div class="row"><button class="btn-link" onclick="openDebtModal('${d.direction}','${d.id}')">Düzenle</button><button class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div class="grid-3" style="text-align:center;background:var(--soft);border-radius:14px;padding:10px;">
+        <div><div class="xs muted">Toplam</div><div class="xs bold">${fmtMoney(d.totalAmount)}</div></div>
+        <div><div class="xs muted">Ödenen</div><div class="xs bold green">${fmtMoney(d.paidAmount || 0)}</div></div>
+        <div><div class="xs muted">Kalan</div><div class="xs bold red">${fmtMoney(debtRemaining(d))}</div></div>
+      </div>
+      <div class="grid-2">
+        <button class="chip" style="justify-content:center;padding:9px;" onclick="shareDebtSummary('${d.id}')">📤 WhatsApp / Paylaş</button>
+        <button class="chip" style="justify-content:center;padding:9px;" onclick="exportDebtCalendar('${d.id}')">🔔 iPhone Hatırlatıcı</button>
+      </div>
+      ${!d.isSettled ? `<button class="btn-primary full" onclick="openDebtPayModal('${d.id}')">+ Kısmi / Tam Ödeme Ekle</button>` : ''}
+      <div class="xs bold">Ödeme Geçmişi (${pays.length})</div>
+      <div class="col">${pays.length ? pays.map(p => `
+        <div class="row-between xs" style="background:var(--soft);border-radius:12px;padding:9px 12px;">
+          <div><div class="bold">${fmtMoney(p.amount)}</div><div class="muted">${fmtDateShort(p.date)}${p.note ? ' • ' + esc(p.note) : ''}</div></div>
+          <button class="red bold" onclick="revertDebtPayment('${d.id}','${p.id}')">Geri Al</button>
+        </div>`).join('') : '<div class="xs muted">Henüz ödeme kaydı yok.</div>'}</div>
+    </div>`);
+}
+function revertDebtPayment(debtId, payId) {
+  const d = state.debts.find(x => x.id === debtId); if (!d) return;
+  const p = (d.payments || []).find(x => x.id === payId); if (!p) return;
+  d.payments = d.payments.filter(x => x.id !== payId);
+  if (p.txId) state.transactions = state.transactions.filter(t => t.id !== p.txId);
+  d.paidAmount = Math.max(0, (d.paidAmount || 0) - p.amount);
+  d.isSettled = (d.totalAmount - d.paidAmount) <= 0.005;
+  saveState(); openDebtDetailModal(debtId); render(); toast('Ödeme geri alındı.');
+}
+
+// ---- Recurring Modals ----
+function openRecurringModal() {
+  const items = state.recurring;
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Sabit Ödemeler & Gelirler</h3><div class="row"><button class="btn-primary" onclick="openRecurringFormModal()">+ Ekle</button><button class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div class="col" style="gap:10px;">${items.length ? items.map(r => `
+        <div style="background:var(--soft);border-radius:16px;padding:12px;" class="col">
+          <div class="row-between">
+            <button style="text-align:left;" class="grow" onclick="openRecurringFormModal('${r.id}')">
+              <div class="bold truncate">${esc(r.title)}</div>
+              <div class="xs muted">${FREQ_LABELS[r.frequency]} • ${(accById(r.accountId)?.name) || 'Hesap'}${r.autoPost ? ' • Otomatik' : ''}</div>
+            </button>
+            <div class="extrabold ${r.type === 'income' ? 'green' : 'red'}">${fmtMoney(r.type === 'income' ? r.amount : -r.amount, { showPlus: r.type === 'income' })}</div>
+          </div>
+          <div class="row-between xs">
+            <span class="${r.nextDueDate <= todayISO() ? 'amber bold' : 'muted'}">Sonraki: ${fmtDateShort(r.nextDueDate)}</span>
+            <div class="row" style="gap:5px;">
+              <button class="chip" style="padding:4px 8px;" onclick="exportRecurringCalendar('${r.id}')" title="iPhone Hatırlatıcı">🔔</button>
+              <button class="chip" onclick="skipRecurring('${r.id}')">Atla</button>
+              <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="executeRecurring('${r.id}')">İşle</button>
+            </div>
+          </div>
+        </div>`).join('') : '<div class="xs muted empty">Kira, fatura, abonelik veya maaş ekleyerek düzenli takip edebilirsiniz.</div>'}</div>
+    </div>`);
+}
+function openRecurringFormModal(editId) {
+  const r = editId ? state.recurring.find(x => x.id === editId) : null;
+  showModal(`
+    <form onsubmit="submitRecurring(event,'${r ? r.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${r ? 'Sabit Kaydı Düzenle' : 'Yeni Sabit Ödeme / Gelir'}</h3><div class="row">${r ? `<button type="button" class="btn-danger-soft" onclick="deleteRecurring('${r.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="openRecurringModal()">Geri</button></div></div>
+      <select id="rec-type"><option value="expense" ${(!r || r.type === 'expense') ? 'selected' : ''}>Sabit Gider</option><option value="income" ${r && r.type === 'income' ? 'selected' : ''}>Sabit Gelir</option></select>
+      <input id="rec-title" required value="${esc(r ? r.title : '')}" placeholder="Örn: Ev Kirası, İnternet, Netflix" />
+      <div class="grid-2">
+        <input id="rec-amount" required type="text" inputmode="decimal" value="${r ? String(r.amount).replace('.', ',') : ''}" placeholder="Tutar (${state.settings.currency})" />
+        <select id="rec-freq"><option value="monthly" ${(!r || r.frequency === 'monthly') ? 'selected' : ''}>Aylık</option><option value="weekly" ${r && r.frequency === 'weekly' ? 'selected' : ''}>Haftalık</option><option value="yearly" ${r && r.frequency === 'yearly' ? 'selected' : ''}>Yıllık</option></select>
+      </div>
+      <div class="grid-2">
+        <input id="rec-date" type="date" value="${r ? r.nextDueDate : todayISO()}" />
+        <select id="rec-acc">${state.accounts.map(a => `<option value="${a.id}" ${(r ? r.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      </div>
+      <label class="row xs bold"><input id="rec-auto" type="checkbox" ${r && r.autoPost ? 'checked' : ''} /> Günü gelince kasaya otomatik işle</label>
+      <button type="submit" class="btn-primary full">Kaydet</button>
+    </form>`);
+}
+function submitRecurring(e, editId) {
+  e.preventDefault();
+  const type = document.getElementById('rec-type').value;
+  const title = document.getElementById('rec-title').value.trim();
+  const amount = parseAmount(document.getElementById('rec-amount').value);
+  const frequency = document.getElementById('rec-freq').value;
+  const nextDueDate = document.getElementById('rec-date').value || todayISO();
+  const accountId = document.getElementById('rec-acc').value;
+  const autoPost = document.getElementById('rec-auto').checked;
+  if (!title || !amount || amount <= 0) return toast('Geçerli başlık ve tutar girin.');
+  const cat = state.categories.find(c => c.type === type);
+  if (editId) {
+    const i = state.recurring.findIndex(x => x.id === editId);
+    if (i >= 0) state.recurring[i] = Object.assign({}, state.recurring[i], { type, title, amount, frequency, nextDueDate, accountId, autoPost });
+  } else state.recurring.push({ id: uid('rec'), type, title, amount, frequency, nextDueDate, accountId, categoryId: cat ? cat.id : null, autoPost, active: true, note: '' });
+  processAutoRecurring(); saveState(); openRecurringModal(); render(); toast('Sabit kayıt kaydedildi.');
+}
+function executeRecurring(id) {
+  const r = state.recurring.find(x => x.id === id); if (!r) return;
+  state.transactions.unshift({ id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null, categoryId: r.categoryId, title: r.title, note: 'Sabit tekrarlayan (' + FREQ_LABELS[r.frequency] + ')', date: todayISO() });
+  r.nextDueDate = advanceDate(r.nextDueDate, r.frequency);
+  saveState(); render();
+  if (document.getElementById('modal-root').classList.contains('open')) openRecurringModal();
+  toast('"' + r.title + '" kasaya işlendi.');
+}
+function skipRecurring(id) { const r = state.recurring.find(x => x.id === id); if (!r) return; r.nextDueDate = advanceDate(r.nextDueDate, r.frequency); saveState(); openRecurringModal(); render(); toast('Bu dönem atlandı.'); }
+function deleteRecurring(id) { state.recurring = state.recurring.filter(x => x.id !== id); saveState(); openRecurringModal(); render(); toast('Sabit kayıt silindi.'); }
+
+// ---- Budget Modal ----
+function openBudgetModal(editId) {
+  const b = editId ? state.budgets.find(x => x.id === editId) : null;
+  const expCats = state.categories.filter(c => c.type === 'expense');
+  showModal(`
+    <form onsubmit="submitBudget(event,'${b ? b.id : ''}')" class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${b ? 'Bütçe Limitini Düzenle' : 'Aylık Bütçe Limiti Ekle'}</h3><div class="row">${b ? `<button type="button" class="btn-danger-soft" onclick="deleteBudget('${b.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div><label class="field-lbl">Kapsam</label><select id="bud-cat"><option value="" ${(!b || !b.categoryId) ? 'selected' : ''}>Genel Aylık Harcama (Tüm Kategoriler)</option>${expCats.map(c => `<option value="${c.id}" ${b && b.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Aylık Limit (${state.settings.currency})</label><input id="bud-limit" required type="text" inputmode="decimal" value="${b ? String(b.limit).replace('.', ',') : ''}" placeholder="Örn: 15.000" style="font-size:18px;font-weight:800;" /></div>
+      <div><label class="field-lbl">Uyarı Eşiği: <span id="bud-warn-lbl">${b ? b.warnPercent : 80}%</span></label><input id="bud-warn" type="range" min="50" max="95" step="5" value="${b ? b.warnPercent : 80}" oninput="document.getElementById('bud-warn-lbl').textContent=this.value+'%'" /></div>
+      <button type="submit" class="btn-primary full">Limiti Kaydet</button>
+    </form>`);
+}
+function submitBudget(e, editId) {
+  e.preventDefault();
+  const categoryId = document.getElementById('bud-cat').value || null;
+  const limit = parseAmount(document.getElementById('bud-limit').value);
+  const warnPercent = Number(document.getElementById('bud-warn').value) || 80;
+  if (!limit || limit <= 0) return toast('Geçerli limit girin.');
+  const existing = state.budgets.find(x => editId ? x.id === editId : x.categoryId === categoryId);
+  if (existing) { existing.categoryId = categoryId; existing.limit = limit; existing.warnPercent = warnPercent; }
+  else state.budgets.push({ id: uid('bud'), categoryId, limit, warnPercent });
+  saveState(); closeModal(); render(); toast('Bütçe limiti kaydedildi.');
+}
+function deleteBudget(id) { state.budgets = state.budgets.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Bütçe limiti silindi.'); }
+
+// ---- Category Manager Modal ----
+function openCategoryManagerModal() {
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Kategoriler</h3><button class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <form onsubmit="submitNewCategory(event)" class="col" style="gap:8px;background:var(--soft);padding:12px;border-radius:16px;">
+        <div class="xs bold">Yeni Özel Kategori Ekle</div>
+        <div class="grid-2">
+          <select id="cat-new-type"><option value="expense">Gider</option><option value="income">Gelir</option></select>
+          <select id="cat-new-color">${[['#0f6b5b','Zümrüt'],['#ea580c','Turuncu'],['#2563eb','Mavi'],['#7c3aed','Mor'],['#db2777','Pembe'],['#16a34a','Yeşil'],['#d97706','Amber']].map(([h, l]) => `<option value="${h}">${l}</option>`).join('')}</select>
+        </div>
+        <div class="row">
+          <input id="cat-new-name" required placeholder="Örn: Spor, Çocuk, Kripto" class="grow" />
+          <button type="submit" class="btn-primary">Ekle</button>
+        </div>
+      </form>
+      <div class="wrap">
+        ${state.categories.map(c => `
+          <span class="chip">
+            <span class="dot" style="background:${c.color};"></span>
+            <span>${esc(c.name)} (${c.type === 'income' ? 'Gelir' : 'Gider'})</span>
+            ${!c.isDefault ? `<button class="red bold" onclick="deleteCustomCategory('${c.id}')">×</button>` : ''}
+          </span>`).join('')}
+      </div>
+    </div>`);
+}
+function submitNewCategory(e) {
+  e.preventDefault();
+  const name = document.getElementById('cat-new-name').value.trim();
+  const type = document.getElementById('cat-new-type').value;
+  const color = document.getElementById('cat-new-color').value;
+  if (!name) return;
+  state.categories.push({ id: uid('cat'), name, type, color, isDefault: false });
+  saveState(); openCategoryManagerModal(); render(); toast('Kategori eklendi.');
+}
+function deleteCustomCategory(id) {
+  state.categories = state.categories.filter(c => c.id !== id);
+  saveState(); openCategoryManagerModal(); render(); toast('Kategori silindi.');
+}
+
+// ---- Quick Favorite Templates ----
+function openTemplateManagerModal() {
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Hızlı Şablonlar</h3><div class="row"><button class="btn-primary" onclick="openTemplateModal()">+ Ekle</button><button class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div class="col">${state.templates.length ? state.templates.map(tp => `
+        <div class="row-between" style="background:var(--soft);border-radius:14px;padding:10px 12px;">
+          <button style="text-align:left;" class="grow" onclick="openTemplateModal('${tp.id}')">
+            <div class="bold">${esc(tp.title)}</div>
+            <div class="xs muted">${fmtMoney(tp.amount)} • ${(accById(tp.accountId)?.name) || 'Hesap'}</div>
+          </button>
+          <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="runTemplate('${tp.id}')">İşle</button>
+        </div>`).join('') : '<div class="xs muted empty">Sık yaptığınız harcamaları (ör. Kahve 120 ₺, Akaryakıt 1.000 ₺) tek dokunuşla eklemek için şablon oluşturun.</div>'}</div>
+    </div>`);
+}
+function syncTemplateCategories() {
+  const typeEl = document.getElementById('tp-type');
+  const catEl = document.getElementById('tp-cat');
+  if (!typeEl || !catEl) return;
+  const cats = state.categories.filter(c => c.type === typeEl.value);
+  catEl.innerHTML = cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+}
+function openTemplateModal(editId) {
+  const tp = editId ? state.templates.find(x => x.id === editId) : null;
+  const cats = state.categories.filter(c => c.type === (tp ? tp.type : 'expense'));
+  showModal(`
+    <form onsubmit="submitTemplate(event,'${tp ? tp.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${tp ? 'Şablonu Düzenle' : 'Yeni Hızlı Şablon'}</h3><div class="row">${tp ? `<button type="button" class="btn-danger-soft" onclick="deleteTemplate('${tp.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <select id="tp-type" onchange="syncTemplateCategories()"><option value="expense" ${(!tp || tp.type === 'expense') ? 'selected' : ''}>Gider</option><option value="income" ${tp && tp.type === 'income' ? 'selected' : ''}>Gelir</option></select>
+      <input id="tp-title" required value="${esc(tp ? tp.title : '')}" placeholder="Örn: Kahve, Yakıt, Ekmek" />
+      <input id="tp-amount" required type="text" inputmode="decimal" value="${tp ? String(tp.amount).replace('.', ',') : ''}" placeholder="Tutar (${state.settings.currency})" />
+      <select id="tp-acc">${state.accounts.map(a => `<option value="${a.id}" ${(tp ? tp.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      <select id="tp-cat">${cats.map(c => `<option value="${c.id}" ${(tp ? tp.categoryId : cats[0]?.id) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <button type="submit" class="btn-primary full">Şablonu Kaydet</button>
+    </form>`);
+}
+function submitTemplate(e, editId) {
+  e.preventDefault();
+  const type = document.getElementById('tp-type').value;
+  const title = document.getElementById('tp-title').value.trim();
+  const amount = parseAmount(document.getElementById('tp-amount').value);
+  const accountId = document.getElementById('tp-acc').value;
+  const categoryId = document.getElementById('tp-cat').value;
+  if (!title || !amount || amount <= 0) return toast('Geçerli başlık ve tutar girin.');
+  const obj = { id: editId || uid('tp'), type, title, amount, accountId, categoryId };
+  if (editId) { const i = state.templates.findIndex(x => x.id === editId); if (i >= 0) state.templates[i] = obj; }
+  else state.templates.push(obj);
+  saveState(); closeModal(); render(); toast('Hızlı şablon kaydedildi.');
+}
+function deleteTemplate(id) { state.templates = state.templates.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Şablon silindi.'); }
+function runTemplate(id) {
+  const tp = state.templates.find(x => x.id === id); if (!tp) return;
+  state.transactions.unshift({ id: uid('tx'), type: tp.type, amount: tp.amount, accountId: tp.accountId, toAccountId: null, categoryId: tp.categoryId, title: tp.title, note: 'Hızlı şablon', date: todayISO() });
+  saveState(); render(); toast(`"${tp.title}" (${fmtMoney(tp.amount, { forceShow: true })}) işlendi.`);
+}
+
+// ---- Gold Modals ----
+function openGoldPricesModal() {
+  const gp = state.goldPrices;
+  showModal(`
+    <form onsubmit="submitGoldPrices(event)" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Güncel Altın Fiyatları (${state.settings.currency})</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <div class="xs muted">24 Ayar Gram fiyatını yazıp diğerlerini otomatik hesaplatabilir veya kuyumcu fiyatınızı tek tek girebilirsiniz.</div>
+      <button type="button" class="chip active" style="width:100%;justify-content:center;padding:9px;" onclick="autoFillGoldPrices()">⚡ 24A Gramdan Diğerlerini Hesapla</button>
+      <div class="col" style="gap:9px;">
+        ${GOLD_TYPES.map(t => {
+          const val = Number(gp[t.id] || 0);
+          return `<div class="row-between" style="gap:10px;"><label class="xs bold" style="flex:1.2;">${t.label}<br><span class="muted" style="font-weight:500;">${t.unit === 'gr' ? '1 gram' : ('1 adet (' + t.gramsPerUnit + ' gr)')}</span></label><input id="gp-${t.id}" type="text" inputmode="decimal" value="${val > 0 ? val.toFixed(2).replace('.', ',') : ''}" placeholder="0,00" style="flex:1;text-align:right;font-weight:700;" /></div>`;
+        }).join('')}
+      </div>
+      <button type="submit" class="btn-primary full" style="background:#b47312;">Fiyatları Kaydet</button>
+    </form>`);
+}
+function autoFillGoldPrices() {
+  const g24 = parseAmount(document.getElementById('gp-gram24').value);
+  if (!g24 || g24 <= 0) return toast('Önce 24 Ayar Gram Altın fiyatını yazın.');
+  for (const t of GOLD_TYPES) {
+    if (t.id === 'gram24' || t.ratioFrom24 <= 0) continue;
+    const el = document.getElementById('gp-' + t.id);
+    if (el) el.value = (g24 * t.ratioFrom24).toFixed(2).replace('.', ',');
+  }
+  toast('Diğer altın fiyatları hesaplandı.');
+}
+function submitGoldPrices(e) {
+  e.preventDefault();
+  for (const t of GOLD_TYPES) {
+    const v = parseAmount(document.getElementById('gp-' + t.id).value);
+    state.goldPrices[t.id] = (v && v > 0) ? v : 0;
+  }
+  state.goldPrices.updatedAt = todayISO();
+  saveState(); closeModal(); render(); toast('Güncel altın fiyatları kaydedildi.');
+}
+
+function openGoldItemModal(editId) {
+  const item = editId ? state.goldItems.find(x => x.id === editId) : null;
+  renderGoldItemForm(item ? item.typeId : 'gram24', item);
+}
+function renderGoldItemForm(typeId, item) {
+  const t = goldTypeById(typeId), isGram = t.unit === 'gr', curUnit = goldUnitPrice(typeId);
+  const itemLookup = item ? `state.goldItems.find(x=>x.id==='${item.id}')||null` : 'null';
+  showModal(`
+    <form onsubmit="submitGoldItem(event,'${item ? item.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${item ? 'Altın Kaydını Düzenle' : 'Yeni Altın / Bilezik Ekle'}</h3><div class="row">${item ? `<button type="button" class="btn-danger-soft" onclick="deleteGoldItem('${item.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div><label class="field-lbl">Altın Türü</label><select id="gold-type" onchange="renderGoldItemForm(this.value,${itemLookup})">${GOLD_TYPES.map(g => `<option value="${g.id}" ${g.id === typeId ? 'selected' : ''}>${g.label}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Açıklama</label><input id="gold-title" value="${esc(item ? item.title : '')}" placeholder="${isGram ? 'Örn: 22 ayar burma bilezik' : 'Örn: Düğün çeyrekleri'}" /></div>
+      ${isGram ? `
+        <div class="grid-2">
+          <div><label class="field-lbl">Gram (1 parça / toplam gr)</label><input id="gold-grams" required type="text" inputmode="decimal" value="${item ? String(item.grams || '').replace('.', ',') : ''}" placeholder="Örn: 20,5" style="font-weight:800;" /></div>
+          <div><label class="field-lbl">Adet (ör. 2 bilezik)</label><input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" /></div>
+        </div>` : `
+        <div><label class="field-lbl">Adet (1 adet = ${t.gramsPerUnit} gr)</label><input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" style="font-size:18px;font-weight:800;" /><input id="gold-grams" type="hidden" value="${t.gramsPerUnit}" /></div>`}
+      <div class="grid-2">
+        <div><label class="field-lbl">Alış Birim Fiyatı</label><input id="gold-buy" type="text" inputmode="decimal" value="${item && item.buyUnitPrice ? String(item.buyUnitPrice).replace('.', ',') : (curUnit > 0 && !item ? curUnit.toFixed(2).replace('.', ',') : '')}" placeholder="${isGram ? '1 gr alış ₺' : '1 adet alış ₺'}" /></div>
+        <div><label class="field-lbl">Tarih</label><input id="gold-date" type="date" value="${item && item.date ? item.date : todayISO()}" /></div>
+      </div>
+      ${!item ? `
+        <label class="row xs bold"><input id="gold-deduct" type="checkbox" onchange="document.getElementById('gold-acc-wrap').style.display=this.checked?'block':'none'" /> Alış tutarını kasadan gider olarak düş</label>
+        <div id="gold-acc-wrap" style="display:none;"><label class="field-lbl">Ödenen Hesap / Kasa</label><select id="gold-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>` : ''}
+      <div><label class="field-lbl">Not</label><input id="gold-note" value="${esc(item ? item.note : '')}" placeholder="Kuyumcu, saklama yeri vb." /></div>
+      <button type="submit" class="btn-primary full" style="background:#b47312;">Kaydet</button>
+    </form>`);
+}
+function submitGoldItem(e, editId) {
+  e.preventDefault();
+  const typeId = document.getElementById('gold-type').value, t = goldTypeById(typeId);
+  const count = parseAmount(document.getElementById('gold-count').value);
+  const grams = t.unit === 'gr' ? parseAmount(document.getElementById('gold-grams').value) : t.gramsPerUnit;
+  if (!count || count <= 0 || !grams || grams <= 0) return toast('Geçerli miktar / gram girin.');
+  const title = document.getElementById('gold-title').value.trim() || t.label;
+  const buyVal = parseAmount(document.getElementById('gold-buy').value);
+  const buyUnitPrice = (buyVal && buyVal > 0) ? buyVal : 0;
+  const date = document.getElementById('gold-date').value || todayISO();
+  const note = document.getElementById('gold-note').value.trim();
+  const obj = { id: editId || uid('gold'), typeId, title, grams, count, buyUnitPrice, date, note };
+  if (editId) { const i = state.goldItems.findIndex(x => x.id === editId); if (i >= 0) state.goldItems[i] = obj; }
+  else {
+    state.goldItems.unshift(obj);
+    const ded = document.getElementById('gold-deduct');
+    if (ded && ded.checked) {
+      const spend = goldItemUnits(obj) * (buyUnitPrice || goldUnitPrice(typeId));
+      const accId = document.getElementById('gold-acc').value;
+      if (spend > 0 && accId) state.transactions.unshift({ id: uid('tx'), type: 'expense', amount: spend, accountId: accId, toAccountId: null, categoryId: 'c_other_ex', title: 'Altın Alışı: ' + title, note: fmtGrams(goldItemTotalGrams(obj)), date });
+    }
+  }
+  saveState(); closeModal(); render(); toast('Altın kaydı kaydedildi.');
+}
+function deleteGoldItem(id) { state.goldItems = state.goldItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Altın kaydı silindi.'); }
+
+function openGoldSellModal(itemId) {
+  const item = state.goldItems.find(x => x.id === itemId); if (!item) return;
+  const t = goldTypeById(item.typeId), units = goldItemUnits(item), curUnit = goldUnitPrice(item.typeId), totalVal = units * curUnit;
+  showModal(`
+    <form onsubmit="submitGoldSell(event,'${item.id}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Altın Bozdur / Sat</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <div class="xs muted"><strong>${esc(item.title)}</strong> • Mevcut: ${t.unit === 'gr' ? fmtGrams(units) : (units + ' adet')}</div>
+      <div><label class="field-lbl">Bozdurulan Miktar (${t.unit === 'gr' ? 'Gram' : 'Adet'})</label><input id="gs-qty" required type="text" inputmode="decimal" value="${String(units).replace('.', ',')}" oninput="const q=parseAmount(this.value);if(q>0&&${curUnit}>0)document.getElementById('gs-total').value=(q*${curUnit}).toFixed(2).replace('.',',')" /></div>
+      <div><label class="field-lbl">Toplam Satış Tutarı (${state.settings.currency})</label><input id="gs-total" required type="text" inputmode="decimal" value="${totalVal > 0 ? totalVal.toFixed(2).replace('.', ',') : ''}" style="font-size:18px;font-weight:800;" /></div>
+      <label class="row xs bold"><input id="gs-credit" type="checkbox" checked /> Satış tutarını kasaya gelir olarak ekle</label>
+      <div><label class="field-lbl">Aktarılacak Hesap / Kasa</label><select id="gs-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+      <button type="submit" class="btn-primary full" style="background:#16a34a;">Satışı Onayla</button>
+    </form>`);
+}
+function submitGoldSell(e, itemId) {
+  e.preventDefault();
+  const item = state.goldItems.find(x => x.id === itemId); if (!item) return;
+  const t = goldTypeById(item.typeId), sellQty = parseAmount(document.getElementById('gs-qty').value), totalAmount = parseAmount(document.getElementById('gs-total').value), maxUnits = goldItemUnits(item);
+  if (!sellQty || sellQty <= 0 || sellQty > maxUnits + 0.001) return toast('Mevcut miktardan fazla bozdurulamaz.');
+  if (!totalAmount || totalAmount <= 0) return toast('Geçerli satış tutarı girin.');
+  if (document.getElementById('gs-credit').checked) {
+    const accId = document.getElementById('gs-acc').value;
+    if (accId) state.transactions.unshift({ id: uid('tx'), type: 'income', amount: totalAmount, accountId: accId, toAccountId: null, categoryId: 'c_other_in', title: 'Altın Bozdurma: ' + item.title, note: (t.unit === 'gr' ? fmtGrams(sellQty) : (sellQty + ' adet')) + ' satıldı', date: todayISO() });
+  }
+  const rem = maxUnits - sellQty;
+  if (rem <= 0.005) state.goldItems = state.goldItems.filter(x => x.id !== itemId);
+  else if (t.unit === 'gr') { item.grams = Number(rem.toFixed(4)); item.count = 1; }
+  else item.count = Number(rem.toFixed(4));
+  saveState(); closeModal(); render(); toast('Altın bozduruldu.');
+}
+
+// ---- FX Modals ----
+function openFxRatesModal() {
+  showModal(`
+    <form onsubmit="submitFxRates(event)" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Güncel Döviz Kurları (${state.settings.currency})</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <div class="col" style="gap:9px;">
+        ${FX_CURRENCIES.map(c => {
+          const val = fxRate(c.code);
+          return `<div class="row-between" style="gap:10px;"><label class="xs bold" style="flex:1.2;">${c.flag} ${c.label}</label><input id="fxr-${c.code}" type="text" inputmode="decimal" value="${val > 0 ? val.toFixed(2).replace('.', ',') : ''}" placeholder="0,00" style="flex:1;text-align:right;font-weight:700;" /></div>`;
+        }).join('')}
+      </div>
+      <button type="submit" class="btn-primary full" style="background:#2563eb;">Kurları Kaydet</button>
+    </form>`);
+}
+function submitFxRates(e) {
+  e.preventDefault();
+  for (const c of FX_CURRENCIES) {
+    const v = parseAmount(document.getElementById('fxr-' + c.code).value);
+    state.fxRates[c.code] = (v && v > 0) ? v : 0;
+  }
+  state.fxRates.updatedAt = todayISO();
+  saveState(); closeModal(); render(); toast('Döviz kurları kaydedildi.');
+}
+
+function openFxItemModal(editId) {
+  const item = editId ? state.fxItems.find(x => x.id === editId) : null;
+  const code = item ? item.code : 'USD';
+  const curRate = fxRate(code);
+  showModal(`
+    <form onsubmit="submitFxItem(event,'${item ? item.id : ''}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${item ? 'Döviz Kaydını Düzenle' : 'Yeni Döviz Ekle'}</h3><div class="row">${item ? `<button type="button" class="btn-danger-soft" onclick="deleteFxItem('${item.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
+      <div><label class="field-lbl">Döviz Türü</label><select id="fx-code">${FX_CURRENCIES.map(c => `<option value="${c.code}" ${c.code === code ? 'selected' : ''}>${c.flag} ${c.label}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Açıklama</label><input id="fx-title" value="${esc(item ? item.title : '')}" placeholder="Örn: Nakit Dolar, Banka Euro" /></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Miktar</label><input id="fx-amount" required type="text" inputmode="decimal" value="${item ? String(item.amount).replace('.', ',') : ''}" placeholder="Örn: 500" style="font-size:18px;font-weight:800;" /></div>
+        <div><label class="field-lbl">Alış Kuru (isteğe bağlı)</label><input id="fx-buy" type="text" inputmode="decimal" value="${item && item.buyRate ? String(item.buyRate).replace('.', ',') : (curRate > 0 && !item ? curRate.toFixed(2).replace('.', ',') : '')}" placeholder="1 birim ₺" /></div>
+      </div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Tarih</label><input id="fx-date" type="date" value="${item && item.date ? item.date : todayISO()}" /></div>
+        <div><label class="field-lbl">Not</label><input id="fx-note" value="${esc(item ? item.note : '')}" placeholder="İsteğe bağlı" /></div>
+      </div>
+      ${!item ? `
+        <label class="row xs bold"><input id="fx-deduct" type="checkbox" onchange="document.getElementById('fx-acc-wrap').style.display=this.checked?'block':'none'" /> Alış tutarını kasadan gider olarak düş</label>
+        <div id="fx-acc-wrap" style="display:none;"><label class="field-lbl">Ödenen Hesap / Kasa</label><select id="fx-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>` : ''}
+      <button type="submit" class="btn-primary full" style="background:#2563eb;">Kaydet</button>
+    </form>`);
+}
+function submitFxItem(e, editId) {
+  e.preventDefault();
+  const code = document.getElementById('fx-code').value;
+  const amount = parseAmount(document.getElementById('fx-amount').value);
+  if (!amount || amount <= 0) return toast('Geçerli miktar girin.');
+  const title = document.getElementById('fx-title').value.trim() || fxInfo(code).label;
+  const buyVal = parseAmount(document.getElementById('fx-buy').value);
+  const buyRate = (buyVal && buyVal > 0) ? buyVal : 0;
+  const date = document.getElementById('fx-date').value || todayISO();
+  const note = document.getElementById('fx-note').value.trim();
+  const obj = { id: editId || uid('fx'), code, title, amount, buyRate, date, note };
+  if (editId) { const i = state.fxItems.findIndex(x => x.id === editId); if (i >= 0) state.fxItems[i] = obj; }
+  else {
+    state.fxItems.unshift(obj);
+    const ded = document.getElementById('fx-deduct');
+    if (ded && ded.checked) {
+      const spend = amount * (buyRate || fxRate(code));
+      const accId = document.getElementById('fx-acc').value;
+      if (spend > 0 && accId) state.transactions.unshift({ id: uid('tx'), type: 'expense', amount: spend, accountId: accId, toAccountId: null, categoryId: 'c_other_ex', title: 'Döviz Alışı: ' + title, note: amount + ' ' + code, date });
+    }
+  }
+  saveState(); closeModal(); render(); toast('Döviz kaydı kaydedildi.');
+}
+function deleteFxItem(id) { state.fxItems = state.fxItems.filter(x => x.id !== id); saveState(); closeModal(); render(); toast('Döviz kaydı silindi.'); }
+
+function openFxSellModal(itemId) {
+  const item = state.fxItems.find(x => x.id === itemId); if (!item) return;
+  const rate = fxRate(item.code), totalVal = item.amount * rate;
+  showModal(`
+    <form onsubmit="submitFxSell(event,'${item.id}')" class="col" style="gap:11px;">
+      <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">Döviz Bozdur (${item.code})</h3><button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div>
+      <div class="xs muted"><strong>${esc(item.title)}</strong> • Mevcut: ${item.amount} ${item.code}</div>
+      <div><label class="field-lbl">Bozdurulan Miktar (${item.code})</label><input id="fxs-qty" required type="text" inputmode="decimal" value="${String(item.amount).replace('.', ',')}" oninput="const q=parseAmount(this.value);if(q>0&&${rate}>0)document.getElementById('fxs-total').value=(q*${rate}).toFixed(2).replace('.',',')" /></div>
+      <div><label class="field-lbl">Toplam Tutar (${state.settings.currency})</label><input id="fxs-total" required type="text" inputmode="decimal" value="${totalVal > 0 ? totalVal.toFixed(2).replace('.', ',') : ''}" style="font-size:18px;font-weight:800;" /></div>
+      <label class="row xs bold"><input id="fxs-credit" type="checkbox" checked /> Satış tutarını kasaya gelir olarak ekle</label>
+      <div><label class="field-lbl">Aktarılacak Hesap / Kasa</label><select id="fxs-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+      <button type="submit" class="btn-primary full" style="background:#16a34a;">Bozdurmayı Onayla</button>
+    </form>`);
+}
+function submitFxSell(e, itemId) {
+  e.preventDefault();
+  const item = state.fxItems.find(x => x.id === itemId); if (!item) return;
+  const sellQty = parseAmount(document.getElementById('fxs-qty').value);
+  const totalAmount = parseAmount(document.getElementById('fxs-total').value);
+  if (!sellQty || sellQty <= 0 || sellQty > item.amount + 0.001) return toast('Mevcut miktardan fazla bozdurulamaz.');
+  if (!totalAmount || totalAmount <= 0) return toast('Geçerli tutar girin.');
+  if (document.getElementById('fxs-credit').checked) {
+    const accId = document.getElementById('fxs-acc').value;
+    if (accId) state.transactions.unshift({ id: uid('tx'), type: 'income', amount: totalAmount, accountId: accId, toAccountId: null, categoryId: 'c_other_in', title: 'Döviz Bozdurma: ' + item.title, note: sellQty + ' ' + item.code, date: todayISO() });
+  }
+  const rem = item.amount - sellQty;
+  if (rem <= 0.005) state.fxItems = state.fxItems.filter(x => x.id !== itemId);
+  else item.amount = Number(rem.toFixed(4));
+  saveState(); closeModal(); render(); toast('Döviz bozduruldu.');
+}
+
+// ---- Live Gold + FX Fetch ----
+async function fetchLiveGoldAndFx() {
+  const b1 = document.getElementById('btn-fetch-gold'), b2 = document.getElementById('btn-fetch-fx');
+  if (b1) { b1.disabled = true; b1.textContent = 'Güncelleniyor...'; }
+  if (b2) { b2.disabled = true; b2.textContent = 'Güncelleniyor...'; }
+
+  async function fetchFirst(path) {
+    const bases = ['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/', 'https://latest.currency-api.pages.dev/v1/currencies/'];
+    for (const base of bases) {
+      try { const res = await fetch(base + path, { cache: 'no-store' }); if (res.ok) return await res.json(); } catch (e) {}
+    }
+    return null;
+  }
+
+  try {
+    const curCode = state.settings.currency === '$' ? 'usd' : state.settings.currency === '€' ? 'eur' : state.settings.currency === '£' ? 'gbp' : 'try';
+    const [xauData, xagData, usdData, eurData, gbpData, chfData] = await Promise.all([
+      fetchFirst('xau.json'), fetchFirst('xag.json'), fetchFirst('usd.json'), fetchFirst('eur.json'), fetchFirst('gbp.json'), fetchFirst('chf.json')
+    ]);
+    const xauPerOz = Number(xauData && xauData.xau && xauData.xau[curCode]);
+    if (!xauPerOz || xauPerOz <= 0) throw new Error('offline');
+
+    const gram24 = xauPerOz / 31.1034768;
+    const xagPerOz = Number(xagData && xagData.xag && xagData.xag[curCode]);
+    const gramSilver = (xagPerOz && xagPerOz > 0) ? (xagPerOz / 31.1034768) : 0;
+
+    state.goldPrices.gram24 = Number(gram24.toFixed(2));
+    for (const t of GOLD_TYPES) {
+      if (t.id === 'gram24') continue;
+      if (t.id === 'gumus') { if (gramSilver > 0) state.goldPrices.gumus = Number(gramSilver.toFixed(2)); }
+      else if (t.ratioFrom24 > 0) state.goldPrices[t.id] = Number((gram24 * t.ratioFrom24).toFixed(2));
+    }
+    const dateStamp = (xauData && xauData.date) || todayISO();
+    state.goldPrices.updatedAt = dateStamp;
+
+    if (usdData && usdData.usd && usdData.usd[curCode]) state.fxRates.USD = Number(usdData.usd[curCode].toFixed(2));
+    if (eurData && eurData.eur && eurData.eur[curCode]) state.fxRates.EUR = Number(eurData.eur[curCode].toFixed(2));
+    if (gbpData && gbpData.gbp && gbpData.gbp[curCode]) state.fxRates.GBP = Number(gbpData.gbp[curCode].toFixed(2));
+    if (chfData && chfData.chf && chfData.chf[curCode]) state.fxRates.CHF = Number(chfData.chf[curCode].toFixed(2));
+    state.fxRates.updatedAt = dateStamp;
+
+    saveState(); render();
+    toast('Altın ve döviz kurları güncellendi!');
+  } catch (e) {
+    if (b1) { b1.disabled = false; b1.textContent = '↻ Fiyatları Güncelle'; }
+    if (b2) { b2.disabled = false; b2.textContent = '↻ Kurları Güncelle'; }
+    toast('İnternet bağlantısı yok — fiyatları elle girebilirsiniz.');
+  }
+}
+
+// ---- Reset All Data Modal ----
+function openResetConfirmModal() {
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <h3 style="margin:0;font-size:16px;font-weight:800;color:#dc2626;">Tüm Verileri Sıfırla</h3>
+      <div class="xs muted">Cihazdaki tüm gelir, gider, borç, sabit ödeme, bütçe, altın ve döviz kayıtları kalıcı olarak silinecek ve temiz başlangıç yapılacaktır. Öncesinde JSON yedek almanız önerilir.</div>
+      <div class="grid-2">
+        <button class="chip" style="justify-content:center;padding:11px;" onclick="closeModal()">Vazgeç</button>
+        <button class="btn-primary full" style="background:#dc2626;" onclick="executeResetAllData()">Evet, Sıfırla</button>
+      </div>
+    </div>`);
+}
+function executeResetAllData() {
+  const pinHash = state.settings.pinHash;
+  const theme = state.settings.theme;
+  state = normalizeState(null);
+  state.settings.pinHash = pinHash;
+  state.settings.theme = theme;
+  saveState(); closeModal(); render(); toast('Tüm veriler sıfırlandı.');
+}
+
+// ---- Backups & CSV Exports ----
+function downloadBlob(name, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportJsonBackup() {
+  downloadBlob('kasa_defterim_yedek_' + todayISO() + '.json', JSON.stringify({ app: 'kasa_defterim_local', version: 3, exportedAt: new Date().toISOString(), state }, null, 2), 'application/json');
+  toast('JSON yedeği indirildi.');
+}
+function csvEsc(v) { const s = String(v == null ? '' : v).replace(/[\r\n]+/g, ' '); return /[;",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function exportTransactionsCsv() {
+  const lines = ['\uFEFFTarih;Tür;Başlık;Kategori;Hesap;Hedef Hesap;Tutar;Para Birimi;Not'];
+  for (const tx of state.transactions) {
+    const sgn = tx.type === 'expense' ? -tx.amount : tx.amount;
+    lines.push([tx.date, tx.type === 'income' ? 'Gelir' : tx.type === 'expense' ? 'Gider' : 'Transfer', csvEsc(tx.title), csvEsc(catById(tx.categoryId)?.name || ''), csvEsc(accById(tx.accountId)?.name || ''), csvEsc(accById(tx.toAccountId)?.name || ''), sgn.toFixed(2).replace('.', ','), state.settings.currency, csvEsc(tx.note || '')].join(';'));
+  }
+  downloadBlob('kasa_islemler_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('İşlemler CSV olarak indirildi.');
+}
+function exportDebtsCsv() {
+  const lines = ['\uFEFFTür;Kişi;Toplam;Ödenen;Kalan;Para Birimi;Durum;Vade;Not'];
+  for (const d of state.debts) {
+    lines.push([d.direction === 'payable' ? 'Borcum' : 'Alacağım', csvEsc(d.personName), d.totalAmount.toFixed(2).replace('.', ','), (d.paidAmount || 0).toFixed(2).replace('.', ','), debtRemaining(d).toFixed(2).replace('.', ','), state.settings.currency, d.isSettled ? 'Kapandı' : 'Açık', d.dueDate || '', csvEsc(d.note || '')].join(';'));
+  }
+  downloadBlob('kasa_borc_alacak_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Borç/Alacak CSV olarak indirildi.');
+}
+function exportGoldCsv() {
+  const lines = ['\uFEFFTarih;Tür;Başlık;Adet;Toplam Gram;Has Gram;Güncel Birim Fiyat;Güncel Toplam Değer;Alış Maliyeti;Kâr/Zarar;Not'];
+  for (const item of state.goldItems) {
+    const t = goldTypeById(item.typeId), cur = goldItemCurrentValue(item), cost = goldItemCost(item), prof = cost > 0 ? (cur - cost) : 0;
+    lines.push([item.date || '', t.label, csvEsc(item.title), String(item.count || 1).replace('.', ','), goldItemTotalGrams(item).toFixed(2).replace('.', ','), goldItemPureGrams(item).toFixed(2).replace('.', ','), goldUnitPrice(item.typeId).toFixed(2).replace('.', ','), cur.toFixed(2).replace('.', ','), cost.toFixed(2).replace('.', ','), prof.toFixed(2).replace('.', ','), csvEsc(item.note || '')].join(';'));
+  }
+  downloadBlob('kasa_altin_portfoy_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Altın portföyü CSV olarak indirildi.');
+}
+function exportFxCsv() {
+  const lines = ['\uFEFFTarih;Döviz;Başlık;Miktar;Güncel Kur;Güncel Değer;Alış Kuru;Kâr/Zarar;Not'];
+  for (const item of state.fxItems) {
+    const cur = fxItemValue(item), cost = fxItemCost(item), prof = cost > 0 ? (cur - cost) : 0;
+    lines.push([item.date || '', item.code, csvEsc(item.title), String(item.amount).replace('.', ','), fxRate(item.code).toFixed(2).replace('.', ','), cur.toFixed(2).replace('.', ','), Number(item.buyRate || 0).toFixed(2).replace('.', ','), prof.toFixed(2).replace('.', ','), csvEsc(item.note || '')].join(';'));
+  }
+  downloadBlob('kasa_doviz_portfoy_' + todayISO() + '.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  toast('Döviz portföyü CSV olarak indirildi.');
+}
+
+// ---- Offline-Safe 1-Tap App Update ----
+async function checkAppUpdate() {
+  if (!navigator.onLine) return toast('İnternet yok — çevrimdışı önbelleğiniz korundu.');
+  toast('Bağlantı kontrol ediliyor...');
+  try {
+    const probe = await fetch('./sw.js?ping=' + Date.now(), { cache: 'no-store' });
+    if (!probe.ok) throw new Error('offline');
+  } catch (e) {
+    return toast('Sunucuya ulaşılamadı — çevrimdışı önbellek korundu.');
+  }
+  toast('En son sürüm yükleniyor (verileriniz korunur)...');
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.update().catch(() => {})));
+    }
+  } catch (e) {}
+  setTimeout(() => {
+    const u = new URL(window.location.href);
+    u.searchParams.set('v', String(Date.now()));
+    window.location.replace(u.toString());
+  }, 450);
+}
+
+// ---- PIN Lock ----
+let pinMode = 'unlock', pinEntered = '', pinFirst = null;
+function simpleHash(pin) {
+  let h = 2166136261, s = 'kd_salt_v1:' + pin;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+function startPinFlow(mode) {
+  pinMode = mode; pinEntered = ''; pinFirst = null;
+  document.getElementById('pin-error').textContent = '';
+  document.getElementById('pin-cancel-btn').style.visibility = mode === 'unlock' ? 'hidden' : 'visible';
+  updatePinHeader(); renderPinDots();
+  document.getElementById('pin-overlay').classList.add('open');
+}
+function updatePinHeader() {
+  const t = document.getElementById('pin-title'), s = document.getElementById('pin-subtitle');
+  if (pinMode === 'unlock') { t.textContent = 'Kasa Defterim'; s.textContent = 'Devam etmek için 4 haneli PIN kodunuzu girin'; }
+  else if (pinMode === 'setup') { t.textContent = pinFirst ? "PIN'i Tekrar Girin" : 'Yeni PIN Oluştur'; s.textContent = pinFirst ? 'Onaylamak için aynı kodu girin' : '4 haneli bir güvenlik kodu belirleyin'; }
+  else { t.textContent = "Mevcut PIN'i Girin"; s.textContent = 'PIN kilidini kapatmak için doğrulayın'; }
+}
+function renderPinDots() {
+  document.getElementById('pin-dots').innerHTML = [0,1,2,3].map(i => `<span class="pin-dot ${i < pinEntered.length ? 'filled' : ''}"></span>`).join('');
+}
+function cancelPinModal() { if (pinMode !== 'unlock') document.getElementById('pin-overlay').classList.remove('open'); }
+function pinBackspace() { pinEntered = pinEntered.slice(0, -1); renderPinDots(); }
+function pinDigit(d) {
+  if (pinEntered.length >= 4) return;
+  pinEntered += d; document.getElementById('pin-error').textContent = ''; renderPinDots();
+  if (pinEntered.length < 4) return;
+  const code = pinEntered;
+  setTimeout(() => {
+    if (pinMode === 'unlock') {
+      if (simpleHash(code) === state.settings.pinHash) document.getElementById('pin-overlay').classList.remove('open');
+      else { pinEntered = ''; renderPinDots(); document.getElementById('pin-error').textContent = 'Hatalı PIN. Tekrar deneyin.'; }
+    } else if (pinMode === 'setup') {
+      if (!pinFirst) { pinFirst = code; pinEntered = ''; updatePinHeader(); renderPinDots(); }
+      else if (pinFirst === code) { state.settings.pinHash = simpleHash(code); saveState(); cancelPinModal(); render(); toast('PIN kilidi etkinleştirildi.'); }
+      else { pinFirst = null; pinEntered = ''; updatePinHeader(); renderPinDots(); document.getElementById('pin-error').textContent = 'Kodlar eşleşmedi. Baştan deneyin.'; }
+    } else {
+      if (simpleHash(code) === state.settings.pinHash) { state.settings.pinHash = null; saveState(); cancelPinModal(); render(); toast('PIN kilidi kapatıldı.'); }
+      else { pinEntered = ''; renderPinDots(); document.getElementById('pin-error').textContent = 'Hatalı PIN.'; }
+    }
+  }, 120);
+}
+
+// ---- Boot ----
+document.getElementById('modal-root').addEventListener('click', e => { if (e.target.id === 'modal-root') closeModal(); });
+document.getElementById('json-file-input').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const p = JSON.parse(await file.text());
+    if (p.app !== 'kasa_defterim_local' || !p.state || !p.state.accounts) throw new Error();
+    state = normalizeState(p.state);
+    saveState(); render(); toast('Yedek başarıyla geri yüklendi.');
+  } catch (err) { toast('Yedek dosyası okunamadı.'); }
+});
+
+applyTheme();
+processAutoRecurring();
+render();
+if (state.settings.pinHash) startPinFlow('unlock');
+
+if ('serviceWorker' in navigator) {
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    swRefreshing = true;
+    window.location.reload();
+  });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').then(reg => reg.update().catch(() => {})).catch(() => {});
+  });
+}

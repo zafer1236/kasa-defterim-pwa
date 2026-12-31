@@ -1,7 +1,9 @@
-const CACHE_NAME = 'kasa-defterim-pwa-v3';
+const CACHE_NAME = 'kasa-defterim-pwa-v4';
 const ASSETS = [
   './',
   './index.html',
+  './styles.css',
+  './app.js',
   './manifest.webmanifest',
   './icon-180.png',
   './icon-192.png',
@@ -29,7 +31,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const reqUrl = new URL(event.request.url);
-  // Only cache same-origin app shell assets; let live gold price API requests go straight to network
+  // Only cache same-origin app shell assets; let live gold & FX price API requests go straight to network
   if (reqUrl.origin !== self.location.origin) return;
 
   event.respondWith(
@@ -42,7 +44,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || caches.match(event.request, { ignoreSearch: true }));
       return cached || networkFetch;
     })
   );
