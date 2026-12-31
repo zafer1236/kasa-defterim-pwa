@@ -1,0 +1,26 @@
+{
+  "name": "Kasa Defterim",
+  "short_name": "Kasa Defterim",
+  "description": "Çevrimdışı kişisel gelir-gider, çoklu kasa, borç/alacak, sabit ödeme ve bütçe defteri",
+  "lang": "tr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f6b5b",
+  "theme_color": "#0f6b5b",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
