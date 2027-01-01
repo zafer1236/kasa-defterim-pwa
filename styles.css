@@ -192,6 +192,8 @@ html.theme-dark .btn-gold:not(.active) { color: #fbbf24; background: rgba(251,19
 .h-scroll { display: flex; gap: 9px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
 .h-scroll::-webkit-scrollbar { display: none; }
 .acc-card { min-width: 162px; flex-shrink: 0; text-align: left; padding: 13px; display: flex; flex-direction: column; gap: 6px; }
+.grid-2 > .acc-card { min-width: 0; padding: 11px 12px; }
+details > summary::-webkit-details-marker { display: none; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
 
 .sec-title { font-size: 14px; font-weight: 800; margin: 0; }

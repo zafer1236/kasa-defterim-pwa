@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.5';
+const APP_VERSION = 'v6.6';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -169,6 +169,7 @@ let ui = {
   debtTab: 'payable',
   debtSearch: '',
   rentalYear: new Date().getFullYear(),
+  reportSubTab: 'wealth', // 'wealth' | 'cash' | 'analysis'
   reportMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   reportChartType: 'expense',
   queryPreset: 'this_year',
@@ -943,7 +944,7 @@ function navigateToAlertTarget(type) {
   else if (type === 'recurring') { ui.planSubTab = 'payments'; switchTab('plan'); }
   else if (type === 'price') { ui.planSubTab = 'alerts'; switchTab('plan'); }
   else if (type === 'debt') { switchTab('debts'); }
-  else if (type === 'budget') { switchTab('reports'); }
+  else if (type === 'budget') { ui.reportSubTab = 'cash'; switchTab('reports'); }
   else { switchTab('settings'); }
 }
 
@@ -1336,23 +1337,23 @@ function renderHome() {
       <div class="hero-amount">${fmtMoney(net)}</div>
       ${hasInvestments ? `
         <div class="grid-2" style="gap:6px 10px;background:rgba(255,255,255,0.10);border-radius:14px;padding:9px 11px;margin-top:-4px;">
-          <div>
-            <div style="font-size:10.5px;opacity:.78;">Likit Varlık</div>
+          <button type="button" style="text-align:left;" onclick="ui.reportSubTab='wealth';switchTab('reports')">
+            <div style="font-size:10.5px;opacity:.78;">Likit Varlık ›</div>
             <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.liquidAssets)}</div>
-          </div>
-          <div>
+          </button>
+          <button type="button" style="text-align:left;" onclick="ui.reportSubTab='wealth';switchTab('reports')">
             <div style="font-size:10.5px;opacity:.78;">${(snap.totalDebts > 0 || snap.openRec > 0) ? 'Borç Sonrası Net' : 'Beklenen Faiz'}</div>
             <div class="xs extrabold tabular" style="margin-top:1px;">${(snap.totalDebts > 0 || snap.openRec > 0) ? fmtMoney(snap.liquidNet) : fmtMoney(depSum.totalNetInterest, { showPlus: true })}</div>
-          </div>
+          </button>
           ${snap.fixedVal > 0 ? `
-          <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;">
-            <div style="font-size:10.5px;opacity:.78;">🏠 Ev / Araç / Eşya</div>
+          <button type="button" style="text-align:left;border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;" onclick="ui.assetsSubTab='other';switchTab('assets')">
+            <div style="font-size:10.5px;opacity:.78;">🏠 Ev / Araç / Eşya ›</div>
             <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.fixedVal)}</div>
-          </div>
-          <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;">
-            <div style="font-size:10.5px;opacity:.78;">Genel Net Servet</div>
+          </button>
+          <button type="button" style="text-align:left;border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;" onclick="ui.reportSubTab='wealth';switchTab('reports')">
+            <div style="font-size:10.5px;opacity:.78;">Genel Net Servet ›</div>
             <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.realNetWorth)}</div>
-          </div>` : ''}
+          </button>` : ''}
         </div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
@@ -1368,7 +1369,7 @@ function renderHome() {
     </section>
 
     ${cf30 && (cf30.inflow > 0 || cf30.outflow > 0) ? `
-      <button class="card card-pad row-between" style="text-align:left;width:100%;" onclick="switchTab('reports')">
+      <button class="card card-pad row-between" style="text-align:left;width:100%;" onclick="ui.reportSubTab='cash';switchTab('reports')">
         <div class="grow">
           <div class="xs bold">🔮 Önümüzdeki 30 Gün Tahmini Kasa</div>
           <div class="xs muted" style="margin-top:2px;">Girecek: <span class="green bold">+${fmtMoney(cf30.inflow)}</span> • Çıkacak: <span class="red bold">−${fmtMoney(cf30.outflow)}</span></div>
@@ -1433,60 +1434,71 @@ function renderHome() {
       </button>
     </section>
 
-    <!-- Quick Favorite Templates -->
-    <section class="col">
-      <div class="row-between">
-        <h2 class="sec-title">Hızlı Şablonlar</h2>
-        <button class="btn-link" onclick="openTemplateModal()">+ Şablon Ekle</button>
-      </div>
-      <div class="h-scroll">
-        ${state.templates.length ? state.templates.map(tp => `
-          <button class="chip" onclick="runTemplate('${tp.id}')" oncontextmenu="event.preventDefault();openTemplateModal('${tp.id}')">
-            <span class="${tp.type === 'income' ? 'green' : 'red'}">${tp.type === 'income' ? '+' : '−'}</span>
-            <span>${esc(tp.title)}</span>
-            <span class="muted">${fmtMoney(tp.amount)}</span>
-          </button>`).join('') : `
-          <button class="chip muted" onclick="openTemplateModal()">⚡ Örn: Kahve 120 ₺, Yakıt 1.000 ₺ (tek dokunuşla ekle)</button>`}
-      </div>
-    </section>
-
-    <!-- Accounts & Credit Cards Carousel -->
+    <!-- Accounts & Credit Cards (Smart-Sorted 2-Column Grid — No Horizontal Swipe Needed!) -->
     <section class="col">
       <div class="row-between">
         <h2 class="sec-title">Kasalarım & Bankalarım</h2>
         <div class="row" style="gap:10px;">
           <button class="btn-link" style="color:#2563eb;" onclick="openBankSummaryModal()">🏦 Banka Özeti</button>
-          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka Ekle</button>
+          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka</button>
         </div>
       </div>
-      <div class="h-scroll">
-        ${state.accounts.map(a => {
-          const bal = accountBalance(a.id);
-          const isCard = a.type === 'credit_card';
-          const limit = Number(a.creditLimit || 0);
-          const used = isCard ? Math.max(0, -bal) : 0;
-          const avail = isCard && limit > 0 ? (limit - used) : null;
-          const pct = isCard && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-          const subLbl = a.bankName ? (a.bankName + (a.type === 'credit_card' ? ' • Kart' : '')) : (ACCOUNT_TYPE_LABELS[a.type] || 'Hesap');
-          return `
-            <div class="card acc-card">
-              <button style="text-align:left;width:100%;display:flex;flex-direction:column;gap:5px;" onclick="openAccountModal('${a.id}')">
-                <div class="row" style="gap:6px;"><span class="dot" style="background:${a.color};"></span><span class="xs muted truncate">${esc(subLbl)}</span></div>
-                <div class="bold truncate">${esc(a.name)}</div>
-                <div class="extrabold tabular ${bal < 0 ? 'red' : ''}">${fmtMoney(bal)}</div>
-                ${isCard && limit > 0 ? `
-                  <div class="progress" style="height:5px;"><div class="progress-fill" style="width:${pct}%;background:${pct >= 85 ? '#dc2626' : '#7c3aed'};"></div></div>
-                  <div class="xs muted truncate">Kalan limit: ${fmtMoney(avail)}</div>` : ''}
-              </button>
-              ${isCard && bal < 0 ? `<button type="button" class="chip" style="justify-content:center;padding:4px 8px;font-size:11px;margin-top:2px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Borç Öde</button>` : ''}
-            </div>`;
-        }).join('')}
-        <button class="card acc-card" style="border-style:dashed;justify-content:center;align-items:center;text-align:center;min-width:128px;color:var(--primary);" onclick="openAccountModal(null,'bank')">
-          <div style="font-size:20px;line-height:1;">+</div>
-          <div class="xs bold">Banka / Hesap Ekle</div>
-        </button>
+      <div class="grid-2">
+        ${state.accounts
+          .map(a => ({ a, bal: accountBalance(a.id) }))
+          .sort((x, y) => {
+            const xActive = Math.abs(x.bal) > 0.009 ? 1 : 0;
+            const yActive = Math.abs(y.bal) > 0.009 ? 1 : 0;
+            if (xActive !== yActive) return yActive - xActive;
+            if (xActive && Math.abs(y.bal) !== Math.abs(x.bal)) return Math.abs(y.bal) - Math.abs(x.bal);
+            const xCard = x.a.type === 'credit_card' ? 1 : 0;
+            const yCard = y.a.type === 'credit_card' ? 1 : 0;
+            return xCard - yCard;
+          })
+          .map(({ a, bal }) => {
+            const isCard = a.type === 'credit_card';
+            const limit = Number(a.creditLimit || 0);
+            const used = isCard ? Math.max(0, -bal) : 0;
+            const avail = isCard && limit > 0 ? (limit - used) : null;
+            const pct = isCard && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+            const subLbl = a.bankName ? (a.bankName + (isCard ? ' • Kart' : '')) : (ACCOUNT_TYPE_LABELS[a.type] || 'Hesap');
+            const mutedZero = Math.abs(bal) < 0.01 ? 'opacity:.78;' : '';
+            return `
+              <div class="card col" style="padding:11px 12px;gap:4px;${mutedZero}">
+                <button style="text-align:left;width:100%;display:flex;flex-direction:column;gap:4px;" onclick="openAccountModal('${a.id}')">
+                  <div class="row" style="gap:5px;"><span class="dot" style="width:8px;height:8px;background:${a.color};"></span><span class="muted truncate" style="font-size:11px;">${esc(subLbl)}</span></div>
+                  <div class="bold xs truncate">${esc(a.name)}</div>
+                  <div class="extrabold tabular ${bal < 0 ? 'red' : ''}" style="font-size:14.5px;">${fmtMoney(bal)}</div>
+                  ${isCard && limit > 0 ? `
+                    <div class="progress" style="height:4px;margin-top:2px;"><div class="progress-fill" style="width:${pct}%;background:${pct >= 85 ? '#dc2626' : '#7c3aed'};"></div></div>
+                    <div class="muted truncate" style="font-size:10.5px;">Limit: ${fmtMoney(avail)}</div>` : ''}
+                </button>
+                ${isCard && bal < 0 ? `<button type="button" class="chip" style="justify-content:center;padding:3px 7px;font-size:11px;margin-top:2px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Borç Öde</button>` : ''}
+              </div>`;
+          }).join('')}
       </div>
     </section>
+
+    <!-- Quick Favorite Templates (Compact when empty) -->
+    ${state.templates.length ? `
+      <section class="col">
+        <div class="row-between">
+          <h2 class="sec-title">Hızlı Şablonlar</h2>
+          <button class="btn-link" onclick="openTemplateModal()">+ Şablon Ekle</button>
+        </div>
+        <div class="h-scroll">
+          ${state.templates.map(tp => `
+            <button class="chip" onclick="runTemplate('${tp.id}')" oncontextmenu="event.preventDefault();openTemplateModal('${tp.id}')">
+              <span class="${tp.type === 'income' ? 'green' : 'red'}">${tp.type === 'income' ? '+' : '−'}</span>
+              <span>${esc(tp.title)}</span>
+              <span class="muted">${fmtMoney(tp.amount)}</span>
+            </button>`).join('')}
+        </div>
+      </section>` : `
+      <button class="card row-between" style="padding:10px 13px;text-align:left;width:100%;" onclick="openTemplateModal()">
+        <span class="xs muted">⚡ <strong>Hızlı Şablonlar:</strong> Sık harcamaları (Kahve, Yakıt vb.) tek dokunuşla ekle</span>
+        <span class="xs bold" style="color:var(--primary);flex-shrink:0;">+ Ekle</span>
+      </button>`}
 
     <section class="grid-2">
       <button class="card card-pad" style="text-align:left;" onclick="switchTab('debts')">
@@ -1500,7 +1512,7 @@ function renderHome() {
     </section>
 
     ${alertBuds.length ? `
-      <button class="alert-box ${alertBuds.some(b => b.isExceeded) ? 'alert-red' : 'alert-amber'} row-between" onclick="switchTab('reports')">
+      <button class="alert-box ${alertBuds.some(b => b.isExceeded) ? 'alert-red' : 'alert-amber'} row-between" onclick="ui.reportSubTab='cash';switchTab('reports')">
         <div class="grow">
           <div class="xs extrabold ${alertBuds.some(b => b.isExceeded) ? 'red' : 'amber'}">${alertBuds.some(b => b.isExceeded) ? 'Bütçe Limiti Aşıldı!' : 'Bütçe Limitine Yaklaşıldı'}</div>
           <div class="xs truncate" style="margin-top:2px;">${alertBuds.slice(0,2).map(b => esc(b.title) + ': %' + Math.round(b.percent)).join(' • ')}</div>
@@ -2037,41 +2049,9 @@ function renderReports() {
       </svg>`;
   }
 
-  return `
-    <div class="row-between">
-      <span class="xs muted bold">Finansal Özet & Analiz</span>
-      <div class="row" style="gap:5px;">
-        <button class="chip" onclick="openFinanceCalendarModal()">📅 Takvim</button>
-        <button class="chip active-blue" onclick="openAnalyticsQueryModal()">🔍 Sorgu</button>
-        <button class="chip active" onclick="exportPrintableReport()">📄 PDF</button>
-      </div>
-    </div>
+  const rSub = ui.reportSubTab || 'wealth';
 
-    ${typeof renderFinancialHealthCard === 'function' ? renderFinancialHealthCard() : ''}
-
-    <!-- Custom Category, Keyword & Interest Analytics Quick Hub -->
-    <div class="card card-pad col" style="gap:9px;border-color:rgba(37,99,235,0.28);">
-      <div class="row-between">
-        <h2 class="sec-title">🔍 Kategori, Kelime & Faiz Raporu</h2>
-        <button class="btn-link" onclick="openAnalyticsQueryModal()">Detaylı Aç ›</button>
-      </div>
-      <div class="xs muted">Örn: "Son 1 yılda kaç ₺ benzin aldım?" veya "Faizden toplam ne kadar kazandım?" — tarih aralığı seçip anında görün.</div>
-      <div class="wrap">
-        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_transport',keyword:''})">⛽ Yakıt / Ulaşım</button>
-        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_interest_in',keyword:''})">🏦 Faiz Gelirleri</button>
-        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_rent_in',keyword:''})">🏠 Kira Gelirleri</button>
-        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_market',keyword:''})">🛒 Market & Gıda</button>
-        <button class="chip active-blue" onclick="openAnalyticsQueryModal({preset:'this_year',type:'all',catId:'all',keyword:''})">📅 Özel Tarih Aralığı</button>
-      </div>
-      ${(() => {
-        const tags = collectAllTags().slice(0, 8);
-        return tags.length ? `
-          <div class="wrap" style="border-top:1px solid var(--card-bd);padding-top:8px;">
-            ${tags.map(t => `<button class="chip" style="padding:3px 8px;font-size:11px;" onclick="openAnalyticsQueryModal({preset:'all',type:'all',catId:'all',keyword:'${esc(t.tag)}'})">🏷️ ${esc(t.tag)} (${t.count})</button>`).join('')}
-          </div>` : '';
-      })()}
-    </div>
-
+  const wealthTabHtml = `
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
         <h2 class="sec-title">Likit / Finansal Varlık Dağılımı</h2>
@@ -2127,9 +2107,48 @@ function renderReports() {
       </div>
       ${nwChartHtml}
       <div class="xs muted">${nwHist.length >= 2 ? `Son ${nwHist.length} ay net servet trendi • En güncel: ${fmtMoney(nwHist[nwHist.length - 1].netWorth)}` : 'İlk ay kaydınız oluşturuldu. Aylar ilerledikçe gerçek net servetinizin artış grafiği burada otomatik birikir.'}</div>
-    </div>
+    </div>`;
+
+  const cashTabHtml = `
+    ${typeof renderFinancialHealthCard === 'function' ? renderFinancialHealthCard() : ''}
 
     ${typeof renderCashflow30Card === 'function' ? renderCashflow30Card() : ''}
+
+    <div class="card card-pad col" style="gap:10px;">
+      <div class="row-between"><h2 class="sec-title">Aylık Bütçe Limitleri</h2><button class="btn-link" onclick="openBudgetModal()">+ Limit Ekle</button></div>
+      ${buds.length ? buds.map(s => {
+        const c = s.isExceeded ? '#dc2626' : s.isWarning ? '#d97706' : '#16a34a';
+        return `<button style="text-align:left;width:100%;" class="col" onclick="openBudgetModal('${s.budget.id}')">
+          <div class="row-between xs"><span class="bold">${esc(s.title)}</span><span class="bold" style="color:${c};background:${c}20;padding:2px 8px;border-radius:99px;">${s.isExceeded ? 'Aşıldı ' : ''}%${Math.round(s.percent)}</span></div>
+          <div class="progress"><div class="progress-fill" style="width:${Math.min(100, s.percent)}%;background:${c};"></div></div>
+          <div class="row-between xs muted"><span>Harcanan: ${fmtMoney(s.spent)}</span><span class="${s.remaining < 0 ? 'red bold' : ''}">${s.remaining >= 0 ? 'Kalan: ' + fmtMoney(s.remaining) : 'Aşım: ' + fmtMoney(Math.abs(s.remaining))}</span></div>
+        </button>`;
+      }).join('') : '<div class="xs muted">Genel veya kategori bazlı aylık harcama limiti ekleyerek bütçenizi aşmadan uyarı alabilirsiniz.</div>'}
+    </div>`;
+
+  const analysisTabHtml = `
+    <!-- Custom Category, Keyword & Interest Analytics Quick Hub -->
+    <div class="card card-pad col" style="gap:9px;border-color:rgba(37,99,235,0.28);">
+      <div class="row-between">
+        <h2 class="sec-title">🔍 Kategori, Kelime & Faiz Raporu</h2>
+        <button class="btn-link" onclick="openAnalyticsQueryModal()">Detaylı Aç ›</button>
+      </div>
+      <div class="xs muted">Örn: "Son 1 yılda kaç ₺ benzin aldım?" veya "Faizden toplam ne kadar kazandım?" — tarih aralığı seçip anında görün.</div>
+      <div class="wrap">
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_transport',keyword:''})">⛽ Yakıt / Ulaşım</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_interest_in',keyword:''})">🏦 Faiz Gelirleri</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'income',catId:'c_rent_in',keyword:''})">🏠 Kira Gelirleri</button>
+        <button class="chip" onclick="openAnalyticsQueryModal({preset:'this_year',type:'expense',catId:'c_market',keyword:''})">🛒 Market & Gıda</button>
+        <button class="chip active-blue" onclick="openAnalyticsQueryModal({preset:'this_year',type:'all',catId:'all',keyword:''})">📅 Özel Tarih Aralığı</button>
+      </div>
+      ${(() => {
+        const tags = collectAllTags().slice(0, 8);
+        return tags.length ? `
+          <div class="wrap" style="border-top:1px solid var(--card-bd);padding-top:8px;">
+            ${tags.map(t => `<button class="chip" style="padding:3px 8px;font-size:11px;" onclick="openAnalyticsQueryModal({preset:'all',type:'all',catId:'all',keyword:'${esc(t.tag)}'})">🏷️ ${esc(t.tag)} (${t.count})</button>`).join('')}
+          </div>` : '';
+      })()}
+    </div>
 
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
@@ -2142,18 +2161,6 @@ function renderReports() {
         <div><div class="xs muted">Gider</div><div class="xs extrabold red tabular">${fmtMoney(tot.expense)}</div></div>
         <div><div class="xs muted">Tasarruf</div><div class="xs extrabold tabular ${tot.net >= 0 ? 'green' : 'red'}">${fmtMoney(tot.net, { showPlus: true })}</div></div>
       </div>
-    </div>
-
-    <div class="card card-pad col" style="gap:10px;">
-      <div class="row-between"><h2 class="sec-title">Aylık Bütçe Limitleri</h2><button class="btn-link" onclick="openBudgetModal()">+ Limit Ekle</button></div>
-      ${buds.length ? buds.map(s => {
-        const c = s.isExceeded ? '#dc2626' : s.isWarning ? '#d97706' : '#16a34a';
-        return `<button style="text-align:left;width:100%;" class="col" onclick="openBudgetModal('${s.budget.id}')">
-          <div class="row-between xs"><span class="bold">${esc(s.title)}</span><span class="bold" style="color:${c};background:${c}20;padding:2px 8px;border-radius:99px;">${s.isExceeded ? 'Aşıldı ' : ''}%${Math.round(s.percent)}</span></div>
-          <div class="progress"><div class="progress-fill" style="width:${Math.min(100, s.percent)}%;background:${c};"></div></div>
-          <div class="row-between xs muted"><span>Harcanan: ${fmtMoney(s.spent)}</span><span class="${s.remaining < 0 ? 'red bold' : ''}">${s.remaining >= 0 ? 'Kalan: ' + fmtMoney(s.remaining) : 'Aşım: ' + fmtMoney(Math.abs(s.remaining))}</span></div>
-        </button>`;
-      }).join('') : '<div class="xs muted">Genel veya kategori bazlı aylık harcama limiti ekleyerek bütçenizi aşmadan uyarı alabilirsiniz.</div>'}
     </div>
 
     <div class="card card-pad col" style="gap:10px;">
@@ -2175,6 +2182,24 @@ function renderReports() {
       <div class="row-between"><h2 class="sec-title">Son 6 Ay Gelir / Gider</h2><div class="row xs"><span class="row" style="gap:4px;"><span class="dot" style="background:#16a34a;"></span>Gelir</span><span class="row" style="gap:4px;"><span class="dot" style="background:#dc2626;"></span>Gider</span></div></div>
       ${bars}
     </div>`;
+
+  return `
+    <div class="row-between">
+      <span class="xs muted bold">Finansal Özet & Analiz</span>
+      <div class="row" style="gap:5px;">
+        <button class="chip" onclick="openFinanceCalendarModal()">📅 Takvim</button>
+        <button class="chip active-blue" onclick="openAnalyticsQueryModal()">🔍 Sorgu</button>
+        <button class="chip active" onclick="exportPrintableReport()">📄 PDF</button>
+      </div>
+    </div>
+
+    <div class="seg">
+      <button class="${rSub === 'wealth' ? 'active' : 'muted'}" onclick="ui.reportSubTab='wealth';render()">💎 Servet</button>
+      <button class="${rSub === 'cash' ? 'active' : 'muted'}" onclick="ui.reportSubTab='cash';render()">💵 Nakit & Bütçe</button>
+      <button class="${rSub === 'analysis' ? 'active' : 'muted'}" onclick="ui.reportSubTab='analysis';render()">📊 Gelir / Gider</button>
+    </div>
+
+    ${rSub === 'wealth' ? wealthTabHtml : rSub === 'cash' ? cashTabHtml : analysisTabHtml}`;
 }
 
 // ---- Settings Screen ----
@@ -2201,74 +2226,6 @@ function renderSettings() {
 
   return `
     <div class="col">
-      <div class="row-between">
-        <h2 class="sec-title">Kasalar, Bankalar & Kartlar</h2>
-        <div class="row" style="gap:10px;">
-          <button class="btn-link" style="color:#2563eb;" onclick="openBankSummaryModal()">🏦 Banka Özeti</button>
-          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka Ekle</button>
-        </div>
-      </div>
-      <div class="card divide">
-        ${state.accounts.map(a => {
-          const bal = accountBalance(a.id);
-          const isCardDebt = a.type === 'credit_card' && bal < 0;
-          return `
-          <div class="list-btn">
-            <button style="text-align:left;" class="grow" onclick="openAccountModal('${a.id}')">
-              <div class="row bold" style="gap:8px;"><span class="dot" style="background:${a.color};"></span>${esc(accountDisplayName(a))}</div>
-              <div class="xs muted">${a.bankName ? (esc(a.bankName) + ' • ') : ''}${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}${a.type === 'credit_card' && a.dueDay ? (' • Son ödeme: her ayın ' + a.dueDay + '\'i') : ''}</div>
-            </button>
-            <div class="row" style="gap:7px;flex-shrink:0;">
-              ${isCardDebt ? `<button type="button" class="chip" style="padding:4px 8px;font-size:11px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Öde</button>` : ''}
-              <button class="extrabold tabular ${bal < 0 ? 'red' : ''}" onclick="openAccountModal('${a.id}')">${fmtMoney(bal)}</button>
-            </div>
-          </div>`;
-        }).join('')}
-      </div>
-    </div>
-
-    <div class="col">
-      <h2 class="sec-title">Finans Modülleri, Vergi & Planlama</h2>
-      <div class="card divide">
-        <button class="list-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><div><div class="bold">🏦 Vadeli Mevduat / Faiz Takibi</div><div class="xs muted">${activeDepCount ? activeDepCount + ' aktif vadeli mevduat' : 'Banka, ana para, faiz & vade sonu takibi'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.assetsSubTab='other';switchTab('assets')"><div><div class="bold">🏘️ Sabit Varlıklar & Borsa / Fon</div><div class="xs muted">${state.otherAssets.length ? state.otherAssets.length + ' kayıtlı varlık / hisse / fon' : 'Ev, arsa, araç, BIST/TEFAS ekle'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & 12 aylık ödeme takvimi'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='goals';switchTab('plan')"><div><div class="bold">🏺 Birikim Hedefleri (Kumbara)</div><div class="xs muted">${goalsCount ? goalsCount + ' aktif birikim hedefi' : 'Ev, araba, tatil veya acil fon hedefi ekle'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 & 2027 resmi GİB dilimleri (332/337 Tebliğ), Götürü vs Gerçek Gider</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openTaxCalendarModal()"><div><div class="bold">📆 Yıllık Vergi Takvimi (MTV / Emlak / Kira)</div><div class="xs muted">Ocak, Mart, Mayıs, Temmuz, Kasım tek tıkla iPhone alarmı</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.planSubTab='alerts';switchTab('plan')"><div><div class="bold">🎯 Altın & Döviz Fiyat Alarmları</div><div class="xs muted">${activeAlertCount ? activeAlertCount + ' aktif hedef fiyat alarmı' : 'Hedef kur / gram fiyatı belirle'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="ui.assetsSubTab='gold';switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openBudgetModal()"><div><div class="bold">Aylık Bütçe Limiti Ekle</div><div class="xs muted">${state.budgets.length ? state.budgets.length + ' tanımlı limit' : 'Genel veya kategori bazlı sınır'}</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openCategoryManagerModal()"><div><div class="bold">Kategorileri Yönet</div><div class="xs muted">${state.categories.length} kategori (özel ekle / sil)</div></div><span class="bold">›</span></button>
-        <button class="list-btn" onclick="openTemplateManagerModal()"><div><div class="bold">Hızlı Şablonları Yönet</div><div class="xs muted">${state.templates.length} tek dokunuşluk şablon</div></div><span class="bold">›</span></button>
-      </div>
-    </div>
-
-    <div class="col">
-      <h2 class="sec-title">Bildirimler & iPhone Yerli Alarmları</h2>
-      <div class="card divide">
-        <div class="card-pad col" style="gap:8px;">
-          <div class="bold">Varsayılan Hatırlatma Günleri</div>
-          <div class="xs muted">Yeni eklenen mevduat, kira, ödeme ve borçlarda seçili gelir</div>
-          <div class="wrap">
-            ${[[7,'7 gün önce'],[3,'3 gün önce'],[1,'1 gün önce'],[0,'Tam günü']].map(([d, l]) =>
-              `<button class="chip ${defRemind.has(d) ? 'active' : ''}" onclick="toggleDefaultRemindDay(${d})">${l}</button>`
-            ).join('')}
-          </div>
-        </div>
-        <div class="list-btn">
-          <div><div class="bold">Uygulama İçi Bildirim & İkon Rozeti</div><div class="xs muted">${state.settings.notificationsEnabled ? 'Aktif — vade & bütçe rozeti gösterilir' : 'Kapalı — uygulama içi bildirim & rozet'}</div></div>
-          <button class="${state.settings.notificationsEnabled ? 'btn-danger-soft' : 'btn-primary'}" onclick="toggleNotifications()">${state.settings.notificationsEnabled ? 'Kapat' : 'Aç'}</button>
-        </div>
-        <button class="list-btn" onclick="exportAllRemindersToCalendar()">
-          <div><div class="bold">🔔 Tüm Alarmları iPhone'a Aktar (.ics)</div><div class="xs muted">Mevduat, kira, kredi, kart ve borçlar kapalıyken bile çalar</div></div>
-          <span class="xs extrabold" style="color:#0f6b5b;">Aktar</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="col">
       <h2 class="sec-title">Yedekleme, Mail & Dışa Aktarma</h2>
       <div class="card divide">
         <button class="list-btn" onclick="shareBackupByEmail()"><div><div class="bold blue">📧 Mail / iCloud ile Yedekle (Paylaş)</div><div class="xs muted">iPhone paylaşım menüsüyle .json dosyasını doğrudan e-postana gönder • ${lastBkp}</div></div><span class="xs extrabold blue">Gönder</span></button>
@@ -2290,14 +2247,22 @@ function renderSettings() {
         <button class="list-btn" onclick="exportPrintableReport()"><div><div class="bold">📄 Aylık Özet PDF / Yazdır</div><div class="xs muted">Net servet, nakit akışı, mevduat ve kira raporu</div></div><span class="xs extrabold indigo">PDF</span></button>
         <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">${lastBkp}</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
         <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Eski veya yeni yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
-        <button class="list-btn" onclick="exportTransactionsCsv()"><div><div class="bold">İşlemleri CSV (Excel) İndir</div><div class="xs muted">Gelir, gider ve transfer tablosu</div></div><span class="xs extrabold green">CSV</span></button>
-        <button class="list-btn" onclick="exportDepositsCsv()"><div><div class="bold">Vadeli Mevduatları CSV İndir</div><div class="xs muted">Banka, ana para, net faiz ve vade listesi</div></div><span class="xs extrabold indigo">CSV</span></button>
-        <button class="list-btn" onclick="exportRentalsCsv()"><div><div class="bold">Kira Gelirlerini CSV İndir</div><div class="xs muted">Mülk, kiracı ve aylık kira tablosu</div></div><span class="xs extrabold green">CSV</span></button>
-        <button class="list-btn" onclick="exportGoalsCsv()"><div><div class="bold">Birikim Hedeflerini CSV İndir</div><div class="xs muted">Hedef, biriken, kalan ve ilerleme yüzdesi</div></div><span class="xs extrabold" style="color:#9333ea;">CSV</span></button>
-        <button class="list-btn" onclick="exportOtherAssetsCsv()"><div><div class="bold">Sabit Varlık & Borsa CSV İndir</div><div class="xs muted">Gayrimenkul, araç, hisse ve fon portföyü</div></div><span class="xs extrabold" style="color:#0f766e;">CSV</span></button>
-        <button class="list-btn" onclick="exportDebtsCsv()"><div><div class="bold">Borç & Alacakları CSV İndir</div><div class="xs muted">Kişi bazlı vade ve kalan raporu</div></div><span class="xs extrabold amber">CSV</span></button>
-        <button class="list-btn" onclick="exportGoldCsv()"><div><div class="bold">Altın & Bilezikleri CSV İndir</div><div class="xs muted">Gram, has gram, değer ve kâr/zarar</div></div><span class="xs extrabold amber">CSV</span></button>
-        <button class="list-btn" onclick="exportFxCsv()"><div><div class="bold">Döviz Portföyünü CSV İndir</div><div class="xs muted">USD, EUR, GBP, CHF tablosu</div></div><span class="xs extrabold blue">CSV</span></button>
+        <details>
+          <summary class="list-btn" style="cursor:pointer;list-style:none;">
+            <div><div class="bold">📊 Excel / CSV Tabloları (8 Tablo)</div><div class="xs muted">İşlem, mevduat, kira, hedef, varlık, borç, altın ve döviz CSV</div></div>
+            <span class="xs extrabold green">Aç ▾</span>
+          </summary>
+          <div class="card-pad grid-2" style="gap:7px;border-top:1px solid var(--card-bd);">
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportTransactionsCsv()">📄 İşlemler</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportDepositsCsv()">🏦 Mevduatlar</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportRentalsCsv()">🏠 Kiralar</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportGoalsCsv()">🏺 Hedefler</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportOtherAssetsCsv()">🏘️ Sabit Varlık</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportDebtsCsv()">🤝 Borç/Alacak</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportGoldCsv()">🪙 Altın</button>
+            <button class="chip" style="justify-content:center;padding:8px 6px;" onclick="exportFxCsv()">💱 Döviz</button>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -2336,6 +2301,82 @@ function renderSettings() {
           <div><div class="bold red">Tüm Verileri Sıfırla</div><div class="xs muted">Tüm kayıtları sil ve temiz başlangıç yap</div></div>
           <button class="btn-danger-soft" onclick="openResetConfirmModal()">Sıfırla</button>
         </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Bildirimler & iPhone Yerli Alarmları</h2>
+      <div class="card divide">
+        <div class="card-pad col" style="gap:8px;">
+          <div class="bold">Varsayılan Hatırlatma Günleri</div>
+          <div class="xs muted">Yeni eklenen mevduat, kira, ödeme ve borçlarda seçili gelir</div>
+          <div class="wrap">
+            ${[[7,'7 gün önce'],[3,'3 gün önce'],[1,'1 gün önce'],[0,'Tam günü']].map(([d, l]) =>
+              `<button class="chip ${defRemind.has(d) ? 'active' : ''}" onclick="toggleDefaultRemindDay(${d})">${l}</button>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="list-btn">
+          <div><div class="bold">Uygulama İçi Bildirim & İkon Rozeti</div><div class="xs muted">${state.settings.notificationsEnabled ? 'Aktif — vade & bütçe rozeti gösterilir' : 'Kapalı — uygulama içi bildirim & rozet'}</div></div>
+          <button class="${state.settings.notificationsEnabled ? 'btn-danger-soft' : 'btn-primary'}" onclick="toggleNotifications()">${state.settings.notificationsEnabled ? 'Kapat' : 'Aç'}</button>
+        </div>
+        <button class="list-btn" onclick="exportAllRemindersToCalendar()">
+          <div><div class="bold">🔔 Tüm Alarmları iPhone'a Aktar (.ics)</div><div class="xs muted">Mevduat, kira, kredi, kart ve borçlar kapalıyken bile çalar</div></div>
+          <span class="xs extrabold" style="color:#0f6b5b;">Aktar</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="row-between">
+        <h2 class="sec-title">Kasalar, Bankalar & Kartlar</h2>
+        <div class="row" style="gap:10px;">
+          <button class="btn-link" style="color:#2563eb;" onclick="openBankSummaryModal()">🏦 Banka Özeti</button>
+          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka Ekle</button>
+        </div>
+      </div>
+      <div class="card divide">
+        ${state.accounts.map(a => {
+          const bal = accountBalance(a.id);
+          const isCardDebt = a.type === 'credit_card' && bal < 0;
+          return `
+          <div class="list-btn">
+            <button style="text-align:left;" class="grow" onclick="openAccountModal('${a.id}')">
+              <div class="row bold" style="gap:8px;"><span class="dot" style="background:${a.color};"></span>${esc(accountDisplayName(a))}</div>
+              <div class="xs muted">${a.bankName ? (esc(a.bankName) + ' • ') : ''}${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}${a.type === 'credit_card' && a.dueDay ? (' • Son ödeme: her ayın ' + a.dueDay + '\'i') : ''}</div>
+            </button>
+            <div class="row" style="gap:7px;flex-shrink:0;">
+              ${isCardDebt ? `<button type="button" class="chip" style="padding:4px 8px;font-size:11px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Öde</button>` : ''}
+              <button class="extrabold tabular ${bal < 0 ? 'red' : ''}" onclick="openAccountModal('${a.id}')">${fmtMoney(bal)}</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="col">
+      <h2 class="sec-title">Yönetim, Vergi & Modül Kısayolları</h2>
+      <div class="card divide">
+        <button class="list-btn" onclick="openGibRentalTaxModal()"><div><div class="bold">🏛️ GİB Kira Geliri Beyanı & Vergi Hesapla</div><div class="xs muted">2026 & 2027 resmi GİB dilimleri (332/337 Tebliğ), Götürü vs Gerçek Gider</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openTaxCalendarModal()"><div><div class="bold">📆 Yıllık Vergi Takvimi (MTV / Emlak / Kira)</div><div class="xs muted">Ocak, Mart, Mayıs, Temmuz, Kasım tek tıkla iPhone alarmı</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openBudgetModal()"><div><div class="bold">🎯 Aylık Bütçe Limiti Ekle</div><div class="xs muted">${state.budgets.length ? state.budgets.length + ' tanımlı limit' : 'Genel veya kategori bazlı sınır'}</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openCategoryManagerModal()"><div><div class="bold">🏷️ Kategorileri Yönet</div><div class="xs muted">${state.categories.length} kategori (özel ekle / sil)</div></div><span class="bold">›</span></button>
+        <button class="list-btn" onclick="openTemplateManagerModal()"><div><div class="bold">⚡ Hızlı Şablonları Yönet</div><div class="xs muted">${state.templates.length} tek dokunuşluk şablon</div></div><span class="bold">›</span></button>
+        <details>
+          <summary class="list-btn" style="cursor:pointer;list-style:none;">
+            <div><div class="bold">📂 Tüm Finans Modülleri (7 Kısayol)</div><div class="xs muted">Mevduat, Altın/Döviz, Mülk/Borsa, Kira, Hedef, Ödeme, Alarmlar</div></div>
+            <span class="xs extrabold muted">Aç ▾</span>
+          </summary>
+          <div class="divide" style="border-top:1px solid var(--card-bd);">
+            <button class="list-btn" onclick="ui.assetsSubTab='deposits';switchTab('assets')"><div><div class="bold">🏦 Vadeli Mevduat / Faiz Takibi</div><div class="xs muted">${activeDepCount ? activeDepCount + ' aktif vadeli mevduat' : 'Banka, ana para, faiz & vade sonu takibi'}</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.assetsSubTab='other';switchTab('assets')"><div><div class="bold">🏘️ Sabit Varlıklar & Borsa / Fon</div><div class="xs muted">${state.otherAssets.length ? state.otherAssets.length + ' kayıtlı varlık / hisse / fon' : 'Ev, arsa, araç, BIST/TEFAS ekle'}</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.assetsSubTab='gold';switchTab('assets')"><div><div class="bold">🪙 Altın, Bilezik & Döviz Portföyü</div><div class="xs muted">${state.goldItems.length} altın, ${state.fxItems.length} döviz kaydı</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.planSubTab='rentals';switchTab('plan')"><div><div class="bold">🏠 Kira Gelirleri & TÜFE Artış</div><div class="xs muted">${activeRentCount ? activeRentCount + ' kayıtlı mülk / kira günü' : 'Kiracı, tutar & 12 aylık ödeme takvimi'}</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.planSubTab='goals';switchTab('plan')"><div><div class="bold">🏺 Birikim Hedefleri (Kumbara)</div><div class="xs muted">${goalsCount ? goalsCount + ' aktif birikim hedefi' : 'Ev, araba, tatil veya acil fon hedefi ekle'}</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.planSubTab='payments';switchTab('plan')"><div><div class="bold">📅 Ödeme, Fatura & Kredi Taksitleri</div><div class="xs muted">${activeRecCount ? activeRecCount + ' aktif ödeme / kredi' : 'Fatura, aidat, banka kredisi taksiti tanımla'}</div></div><span class="bold">›</span></button>
+            <button class="list-btn" onclick="ui.planSubTab='alerts';switchTab('plan')"><div><div class="bold">🎯 Altın & Döviz Fiyat Alarmları</div><div class="xs muted">${activeAlertCount ? activeAlertCount + ' aktif hedef fiyat alarmı' : 'Hedef kur / gram fiyatı belirle'}</div></div><span class="bold">›</span></button>
+          </div>
+        </details>
       </div>
     </div>
     <div class="xs muted" style="text-align:center;padding-top:4px;">Kasa Defterim ${APP_VERSION} • %100 Yerel & Çevrimdışı</div>`;
