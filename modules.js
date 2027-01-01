@@ -103,10 +103,10 @@ function depositMetrics(dep) {
   const taxRate = Math.max(0, Number(dep.taxRate) || 0);
   const termDays = Math.max(1, Number(dep.termDays) || daysBetweenISO(dep.startDate, dep.maturityDate));
   const maturityDate = dep.maturityDate || addDaysISO(dep.startDate || todayISO(), termDays);
-  const grossInterest = principal * (annualRate / 100) * (termDays / 365);
-  const taxAmount = grossInterest * (taxRate / 100);
-  const netInterest = grossInterest - taxAmount;
-  const maturityTotal = principal + netInterest;
+  const grossInterest = Math.round(principal * (annualRate / 100) * (termDays / 365) * 100) / 100;
+  const taxAmount = Math.round(grossInterest * (taxRate / 100) * 100) / 100;
+  const netInterest = Math.round((grossInterest - taxAmount) * 100) / 100;
+  const maturityTotal = Math.round((principal + netInterest) * 100) / 100;
   const daysLeft = daysUntil(maturityDate);
   const elapsed = Math.max(0, termDays - Math.max(0, daysLeft || 0));
   const progressPct = Math.min(100, Math.max(0, Math.round((elapsed / termDays) * 100)));
@@ -270,10 +270,10 @@ function updateDepositPreview() {
   const termDays = Math.max(1, parseInt(document.getElementById('dep-days')?.value || '32', 10) || 32);
   const taxRate = parseAmount(document.getElementById('dep-tax')?.value);
   const safeTax = isNaN(taxRate) ? suggestStopajRate(termDays) : Math.max(0, taxRate);
-  const gross = principal * (annualRate / 100) * (termDays / 365);
-  const tax = gross * (safeTax / 100);
-  const net = gross - tax;
-  const total = principal + net;
+  const gross = Math.round(principal * (annualRate / 100) * (termDays / 365) * 100) / 100;
+  const tax = Math.round(gross * (safeTax / 100) * 100) / 100;
+  const net = Math.round((gross - tax) * 100) / 100;
+  const total = Math.round((principal + net) * 100) / 100;
   box.innerHTML = `
     <div class="row-between xs"><span class="muted">Brüt Faiz (${termDays} gün):</span><span class="bold tabular">${fmtMoney(gross, { forceShow: true })}</span></div>
     <div class="row-between xs"><span class="muted">Stopaj Kesintisi (%${safeTax.toLocaleString('tr-TR')}):</span><span class="bold red tabular">−${fmtMoney(tax, { forceShow: true })}</span></div>
@@ -347,6 +347,9 @@ function openDepositModal(editId) {
         <div>
           <label class="field-lbl">Ana Para (${state.settings.currency})</label>
           <input id="dep-principal" required type="text" inputmode="decimal" autocomplete="off" value="${dep ? String(dep.principal).replace('.', ',') : ''}" placeholder="Örn: 250.000" style="font-size:16px;font-weight:800;" oninput="updateDepositPreview()" />
+          <div class="row" style="gap:4px;margin-top:5px;">
+            <button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="applyDecimalQuick('dep-principal',',',updateDepositPreview)">, (kuruş)</button>
+          </div>
         </div>
         <div>
           <label class="field-lbl">Yıllık Faiz Oranı (%)</label>
