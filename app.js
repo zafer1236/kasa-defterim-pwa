@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.0';
+const APP_VERSION = 'v6.1';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -465,20 +465,26 @@ function computeRealNetWorthSnapshot() {
     else cardDebt += Math.abs(b);
   }
   const depSum = typeof depositPortfolioSummary === 'function' ? depositPortfolioSummary() : { totalPrincipal: 0, totalNetInterest: 0 };
-  const otherSum = typeof otherAssetsSummary === 'function' ? otherAssetsSummary() : { count: 0, totalValue: 0 };
+  const otherSum = typeof otherAssetsSummary === 'function' ? otherAssetsSummary() : { count: 0, totalValue: 0, liquidValue: 0, fixedValue: 0 };
   const goldSum = goldPortfolioSummary();
   const fxSum = fxPortfolioSummary();
   const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
   const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
-  const grossAssets = cashPos + depSum.totalPrincipal + goldSum.totalValue + fxSum.totalValue + otherSum.totalValue;
+  const investVal = Number(otherSum.liquidValue) || 0;
+  const fixedVal = otherSum.fixedValue != null ? Number(otherSum.fixedValue) : (Number(otherSum.totalValue) || 0);
+  const liquidAssets = cashPos + depSum.totalPrincipal + goldSum.totalValue + fxSum.totalValue + investVal;
+  const grossAssets = liquidAssets + fixedVal;
   const totalDebts = cardDebt + openPay;
-  const realNetWorth = grossAssets + openRec - totalDebts;
+  const liquidNet = liquidAssets + openRec - totalDebts;
+  const realNetWorth = liquidNet + fixedVal;
   return {
     cashPos, cardDebt,
     depPrincipal: depSum.totalPrincipal,
     goldVal: goldSum.totalValue,
     fxVal: fxSum.totalValue,
+    investVal, fixedVal,
     otherVal: otherSum.totalValue,
+    liquidAssets, liquidNet,
     openPay, openRec, grossAssets, totalDebts, realNetWorth
   };
 }
@@ -1320,7 +1326,11 @@ function renderHome() {
         <span class="hero-pill">${fmtMonthYear(now)}</span>
       </div>
       <div class="hero-amount">${fmtMoney(net)}</div>
-      ${hasInvestments ? `<div class="xs" style="opacity:.94;margin-top:-6px;">Brüt Varlık: <strong>${fmtMoney(snap.grossAssets)}</strong>${(snap.totalDebts > 0 || snap.openRec > 0) ? ` • Net Servet: <strong>${fmtMoney(snap.realNetWorth)}</strong>` : (depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : '')}</div>` : ''}
+      ${hasInvestments ? `
+        <div class="col" style="gap:3px;margin-top:-6px;">
+          <div class="xs" style="opacity:.95;">Likit Varlık: <strong>${fmtMoney(snap.liquidAssets)}</strong>${(snap.totalDebts > 0 || snap.openRec > 0) ? ` • Borç Sonrası: <strong>${fmtMoney(snap.liquidNet)}</strong>` : (depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : '')}</div>
+          ${snap.fixedVal > 0 ? `<div class="xs" style="opacity:.86;">🏠 Ev / Araç / Eşya: <strong>${fmtMoney(snap.fixedVal)}</strong> • Toplam Net: <strong>${fmtMoney(snap.realNetWorth)}</strong></div>` : ''}
+        </div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gider</div><div class="hero-stat-val" style="color:#fca5a5;">${fmtMoney(tot.expense)}</div></div>
@@ -1914,28 +1924,28 @@ function renderReports() {
     return `<rect x="${x}" y="${125 - h1}" width="16" height="${h1}" rx="4" fill="#16a34a" /><rect x="${x + 19}" y="${125 - h2}" width="16" height="${h2}" rx="4" fill="#dc2626" /><text x="${x + 17}" y="145" text-anchor="middle" fill="#6b7280" font-size="12" font-weight="600">${p.label}</text>`;
   }).join('')}</svg>`;
 
-  // Wealth distribution & real net worth (reuses computeRealNetWorthSnapshot)
+  // Wealth distribution & real net worth (Likit Finansal vs Ev/Araç/Eşya ayrı!)
   const snap = computeRealNetWorthSnapshot();
-  const { cashPos, cardDebt, depPrincipal, goldVal, fxVal, otherVal, openPay, openRec, grossAssets, totalDebts, realNetWorth } = snap;
+  const { cashPos, cardDebt, depPrincipal, goldVal, fxVal, investVal, fixedVal, liquidAssets, liquidNet, openPay, openRec, grossAssets, totalDebts, realNetWorth } = snap;
 
-  const wealthParts = [
-    { name: 'Kasa & Banka', color: '#0f6b5b', amount: cashPos },
+  const liquidParts = [
+    { name: 'Kasa & Banka (Vadesiz)', color: '#0f6b5b', amount: cashPos },
     { name: 'Vadeli Mevduat', color: '#4338ca', amount: depPrincipal },
     { name: 'Altın & Bilezik', color: '#d97706', amount: goldVal },
     { name: 'Döviz', color: '#2563eb', amount: fxVal },
-    { name: 'Sabit Varlık & Borsa', color: '#0f766e', amount: otherVal }
+    { name: 'Borsa & Yatırım Fonu', color: '#16a34a', amount: investVal }
   ].filter(w => w.amount > 0);
 
   let wealthDonut = '';
-  if (grossAssets > 0) {
+  if (liquidAssets > 0) {
     const r = 64, circ = 2 * Math.PI * r; let off = 0;
-    const segs = wealthParts.map(w => {
-      const pct = (w.amount / grossAssets) * 100;
+    const segs = liquidParts.map(w => {
+      const pct = (w.amount / liquidAssets) * 100;
       const len = (pct / 100) * circ;
       const el = `<circle cx="90" cy="90" r="${r}" fill="none" stroke="${w.color}" stroke-width="24" stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" />`;
       off += len; return el;
     }).join('');
-    wealthDonut = `<div style="display:flex;justify-content:center;padding:6px 0;"><svg width="180" height="180" viewBox="0 0 180 180">${segs}<text x="90" y="84" text-anchor="middle" fill="#6b7280" font-size="11">Brüt Varlık</text><text x="90" y="102" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="800">${fmtMoney(grossAssets)}</text></svg></div>`;
+    wealthDonut = `<div style="display:flex;justify-content:center;padding:6px 0;"><svg width="180" height="180" viewBox="0 0 180 180">${segs}<text x="90" y="84" text-anchor="middle" fill="#6b7280" font-size="11">Likit Varlık</text><text x="90" y="102" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="800">${fmtMoney(liquidAssets)}</text></svg></div>`;
   }
 
   // Monthly Net Worth History SVG Trend Chart
@@ -2013,22 +2023,27 @@ function renderReports() {
 
     <div class="card card-pad col" style="gap:10px;">
       <div class="row-between">
-        <h2 class="sec-title">Toplam Servet Dağılımı</h2>
-        <span class="xs bold ${realNetWorth >= 0 ? 'green' : 'red'}">Net: ${fmtMoney(realNetWorth)}</span>
+        <h2 class="sec-title">Likit / Finansal Varlık Dağılımı</h2>
+        <span class="xs bold ${liquidNet >= 0 ? 'green' : 'red'}">Net: ${fmtMoney(liquidNet)}</span>
       </div>
-      ${grossAssets > 0 ? wealthDonut + wealthParts.map(w => {
-        const pct = (w.amount / grossAssets) * 100;
+      ${liquidAssets > 0 ? wealthDonut + liquidParts.map(w => {
+        const pct = (w.amount / liquidAssets) * 100;
         return `<div class="col" style="gap:4px;">
           <div class="row-between xs"><span class="row bold" style="gap:6px;"><span class="dot" style="background:${w.color};"></span>${w.name}</span><span class="bold tabular">${pct.toFixed(1)}% • ${fmtMoney(w.amount)}</span></div>
           <div class="progress" style="height:6px;"><div class="progress-fill" style="width:${pct}%;background:${w.color};"></div></div>
         </div>`;
-      }).join('') : '<div class="xs muted">Kasa, mevduat, altın, döviz veya sabit varlık ekledikçe servet dağılımınız burada grafikleşir.</div>'}
+      }).join('') : '<div class="xs muted">Kasa, mevduat, altın, döviz veya borsa ekledikçe finansal dağılımınız burada grafikleşir.</div>'}
       <div class="calc-preview" style="margin-top:4px;">
-        <div class="row-between xs"><span class="muted">Brüt Varlıklar:</span><span class="bold tabular">${fmtMoney(grossAssets)}</span></div>
+        <div class="row-between xs"><span class="muted">Likit / Finansal Varlıklar:</span><span class="bold tabular">${fmtMoney(liquidAssets)}</span></div>
         ${openRec > 0 ? `<div class="row-between xs"><span class="muted">+ Açık Alacaklarım:</span><span class="bold green tabular">${fmtMoney(openRec, { showPlus: true })}</span></div>` : ''}
         ${totalDebts > 0 ? `<div class="row-between xs"><span class="muted">− Toplam Borçlar (Kart + Borçlarım):</span><span class="bold red tabular">−${fmtMoney(totalDebts)}</span></div>` : ''}
-        <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:6px;"><span class="bold">Gerçek Net Servet:</span><span class="extrabold tabular ${realNetWorth >= 0 ? 'green' : 'red'}" style="font-size:14px;">${fmtMoney(realNetWorth)}</span></div>
+        <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:6px;"><span class="bold">Borç Sonrası Net Finansal:</span><span class="extrabold tabular ${liquidNet >= 0 ? 'green' : 'red'}" style="font-size:14px;">${fmtMoney(liquidNet)}</span></div>
       </div>
+      ${fixedVal > 0 ? `
+        <button type="button" class="calc-preview" style="text-align:left;width:100%;border-color:rgba(15,118,110,0.34);" onclick="ui.assetsSubTab='other';switchTab('assets')">
+          <div class="row-between xs"><span class="bold" style="color:#0f766e;">🏠 Ev / Araç / Eşya (Ayrı Hesaplanır) ›</span><span class="extrabold tabular" style="color:#0f766e;">${fmtMoney(fixedVal)}</span></div>
+          <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:5px;"><span class="muted">Genel Toplam Net Servet (Mülk Dahil):</span><span class="bold tabular ${realNetWorth >= 0 ? 'green' : 'red'}">${fmtMoney(realNetWorth)}</span></div>
+        </button>` : ''}
     </div>
 
     <div class="card card-pad col" style="gap:8px;">

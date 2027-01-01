@@ -1822,11 +1822,12 @@ function renderCashflow30Card() {
 // 12. SABİT VARLIKLAR & BORSA / YATIRIM FONU PORTFÖYÜ (otherAssets)
 // ============================================================================
 const OTHER_ASSET_KINDS = {
-  real_estate: { label: 'Gayrimenkul (Ev/Arsa)', icon: '🏠', color: '#0f766e' },
-  vehicle: { label: 'Araç', icon: '🚗', color: '#475569' },
-  stock: { label: 'Borsa / Hisse', icon: '📈', color: '#16a34a' },
-  fund: { label: 'Yatırım Fonu / BES', icon: '📊', color: '#2563eb' },
-  other: { label: 'Diğer Varlık', icon: '💎', color: '#7c3aed' }
+  real_estate: { label: 'Gayrimenkul (Ev/Arsa)', icon: '🏠', color: '#0f766e', isLiquid: false },
+  vehicle: { label: 'Araç', icon: '🚗', color: '#475569', isLiquid: false },
+  item: { label: 'Eşya / Değerli', icon: '🛋️', color: '#64748b', isLiquid: false },
+  stock: { label: 'Borsa / Hisse', icon: '📈', color: '#16a34a', isLiquid: true },
+  fund: { label: 'Yatırım Fonu / BES', icon: '📊', color: '#2563eb', isLiquid: true },
+  other: { label: 'Diğer Sabit Varlık', icon: '💎', color: '#7c3aed', isLiquid: false }
 };
 
 function otherAssetValue(item) {
@@ -1837,15 +1838,18 @@ function otherAssetCost(item) {
   return b > 0 ? (Number(item.quantity) || 1) * b : 0;
 }
 function otherAssetsSummary() {
-  let totalValue = 0, totalCost = 0, costedValue = 0;
+  let totalValue = 0, liquidValue = 0, fixedValue = 0, liquidCount = 0, fixedCount = 0, totalCost = 0, costedValue = 0;
   for (const it of state.otherAssets) {
     const v = otherAssetValue(it), c = otherAssetCost(it);
+    const kind = OTHER_ASSET_KINDS[it.category] || OTHER_ASSET_KINDS.other;
     totalValue += v;
+    if (kind.isLiquid) { liquidValue += v; liquidCount++; }
+    else { fixedValue += v; fixedCount++; }
     if (c > 0) { totalCost += c; costedValue += v; }
   }
   const profit = totalCost > 0 ? (costedValue - totalCost) : null;
   const profitPct = totalCost > 0 ? ((costedValue - totalCost) / totalCost) * 100 : null;
-  return { count: state.otherAssets.length, totalValue, totalCost, profit, profitPct };
+  return { count: state.otherAssets.length, totalValue, liquidValue, fixedValue, liquidCount, fixedCount, totalCost, profit, profitPct };
 }
 
 function renderOtherAssetsSection() {
@@ -1854,18 +1858,18 @@ function renderOtherAssetsSection() {
   return `
     <section class="hero-other">
       <div class="hero-top">
-        <span style="opacity:.92;font-weight:700;">Sabit Varlıklar & Borsa / Fon</span>
+        <span style="opacity:.92;font-weight:700;">Ev / Araç / Eşya & Borsa (Ayrı Takip)</span>
         <span class="hero-pill">${sum.count} kayıt</span>
       </div>
       <div class="hero-amount">${fmtMoney(sum.totalValue)}</div>
       <div class="hero-stats">
-        <div class="hero-stat"><div class="hero-stat-lbl">Kayıt Sayısı</div><div class="hero-stat-val">${sum.count} varlık</div></div>
-        <div class="hero-stat"><div class="hero-stat-lbl">Tahmini Kâr / Zarar</div><div class="hero-stat-val" style="color:${sum.profit === null ? '#e2e8f0' : (sum.profit >= 0 ? '#bbf7d0' : '#fecaca')};">${sum.profit === null ? 'Maliyet yok' : (fmtMoney(sum.profit, { showPlus: true }) + ' (' + (sum.profitPct >= 0 ? '+' : '') + sum.profitPct.toFixed(1) + '%)')}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">🏠 Ev / Araç / Eşya (${sum.fixedCount})</div><div class="hero-stat-val">${fmtMoney(sum.fixedValue)}</div></div>
+        <div class="hero-stat"><div class="hero-stat-lbl">📈 Borsa / Fon (${sum.liquidCount})</div><div class="hero-stat-val">${fmtMoney(sum.liquidValue)}</div></div>
       </div>
     </section>
 
     <div class="grid-2">
-      <button class="btn-primary full" style="background:#0f766e;" onclick="openOtherAssetModal()">+ Varlık / Hisse Ekle</button>
+      <button class="btn-primary full" style="background:#0f766e;" onclick="openOtherAssetModal()">+ Ev / Araç / Eşya / Hisse</button>
       <button class="btn-primary full" onclick="exportOtherAssetsCsv()">CSV Dışa Aktar</button>
     </div>
 
@@ -2071,7 +2075,7 @@ function buildPrintableReportBody() {
   const now = new Date();
   const tot = monthlyTotals(ui.reportMonth || now);
   const snap = computeRealNetWorthSnapshot();
-  const { cashPos, depPrincipal, goldVal, fxVal, otherVal, openRec, grossAssets, totalDebts, realNetWorth } = snap;
+  const { cashPos, depPrincipal, goldVal, fxVal, investVal, fixedVal, liquidAssets, liquidNet, openRec, totalDebts, realNetWorth } = snap;
   const cf = compute30DayCashflow();
   const nwHist = (state.netWorthHistory || []).slice(-6);
   const goals = state.goals || [];
@@ -2082,20 +2086,30 @@ function buildPrintableReportBody() {
   <div class="pr-sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
 
   <div class="pr-grid">
-    <div class="pr-box"><div class="pr-lbl">Brüt Varlıklar</div><div class="pr-val">${fm(grossAssets)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Likit / Finansal Varlık</div><div class="pr-val">${fm(liquidAssets)}</div></div>
     <div class="pr-box"><div class="pr-lbl">Toplam Borçlar</div><div class="pr-val red">${fm(totalDebts)}</div></div>
-    <div class="pr-box"><div class="pr-lbl">Gerçek Net Servet</div><div class="pr-val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Net Finansal (Borç Sonrası)</div><div class="pr-val ${liquidNet >= 0 ? 'g' : 'red'}">${fm(liquidNet)}</div></div>
   </div>
+  ${fixedVal > 0 ? `
+  <div class="pr-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0;">
+    <div class="pr-box"><div class="pr-lbl">🏠 Ev / Araç / Eşya (Ayrı Hesaplanır)</div><div class="pr-val">${fm(fixedVal)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Genel Net Servet (Mülk Dahil)</div><div class="pr-val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
+  </div>` : ''}
 
-  <h2>1. Servet Dağılımı</h2>
+  <h2>1. Finansal (Likit) Varlıklar & Mülk Ayrımı</h2>
   <div class="pr-tbl-wrap"><table><tr><th>Kalem</th><th class="r">Tutar</th></tr>
-    <tr><td>Kasa & Banka Hesapları</td><td class="r">${fm(cashPos)}</td></tr>
+    <tr><td>Kasa & Banka Hesapları (Vadesiz)</td><td class="r">${fm(cashPos)}</td></tr>
     <tr><td>Vadeli Mevduat (Ana Para)</td><td class="r">${fm(depPrincipal)}</td></tr>
     <tr><td>Altın & Bilezik Portföyü</td><td class="r">${fm(goldVal)}</td></tr>
     <tr><td>Döviz Portföyü</td><td class="r">${fm(fxVal)}</td></tr>
-    <tr><td>Sabit Varlıklar & Borsa / Fon</td><td class="r">${fm(otherVal)}</td></tr>
-    <tr><td>+ Açık Alacaklarım</td><td class="r g">${fm(openRec)}</td></tr>
+    ${investVal > 0 ? `<tr><td>Borsa / Yatırım Fonu / BES</td><td class="r">${fm(investVal)}</td></tr>` : ''}
+    <tr><td><strong>Likit / Finansal Toplam</strong></td><td class="r"><strong>${fm(liquidAssets)}</strong></td></tr>
+    ${openRec > 0 ? `<tr><td>+ Açık Alacaklarım</td><td class="r g">${fm(openRec)}</td></tr>` : ''}
     <tr><td>− Kredi Kartı & Borçlarım</td><td class="r red">−${fm(totalDebts)}</td></tr>
+    <tr><td><strong>Borç Sonrası Net Finansal</strong></td><td class="r ${liquidNet >= 0 ? 'g' : 'red'}"><strong>${fm(liquidNet)}</strong></td></tr>
+    ${fixedVal > 0 ? `
+    <tr><td>🏠 Ev / Araç / Eşya (Ayrı Takip)</td><td class="r">${fm(fixedVal)}</td></tr>
+    <tr><td><strong>Genel Net Servet (Mülk Dahil)</strong></td><td class="r ${realNetWorth >= 0 ? 'g' : 'red'}"><strong>${fm(realNetWorth)}</strong></td></tr>` : ''}
   </table></div>
 
   <h2>2. ${fmtMonthYear(ui.reportMonth || now)} Gelir / Gider & 30 Günlük Nakit Akışı</h2>
@@ -2831,9 +2845,9 @@ function computeFinancialHealth() {
   const avgMonthlyInc = activeM > 0 ? inc3 / activeM : 0;
   const avgMonthlyExp = activeM > 0 ? exp3 / activeM : 0;
   const savingsRate = inc3 > 0 ? ((inc3 - exp3) / inc3) * 100 : null;
-  const liquidWealth = snap.cashPos + snap.depPrincipal + snap.goldVal + snap.fxVal;
+  const liquidWealth = snap.liquidAssets;
   const runwayMonths = avgMonthlyExp > 0 ? (liquidWealth / avgMonthlyExp) : null;
-  const debtRatio = snap.grossAssets > 0 ? (snap.totalDebts / snap.grossAssets) * 100 : 0;
+  const debtRatio = snap.liquidAssets > 0 ? (snap.totalDebts / snap.liquidAssets) * 100 : (snap.grossAssets > 0 ? (snap.totalDebts / snap.grossAssets) * 100 : 0);
 
   return {
     daysLeftInMonth, remainingMonthBills, cardDebt: snap.cardDebt, cashPos: snap.cashPos,
