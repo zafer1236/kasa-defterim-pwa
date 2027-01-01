@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasa-defterim-pwa-v15';
+const CACHE_NAME = 'kasa-defterim-pwa-v16';
 const ASSETS = [
   './',
   './index.html',

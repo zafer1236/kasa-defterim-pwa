@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.4';
+const APP_VERSION = 'v5.5';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -77,7 +77,8 @@ function normalizeState(p) {
     ? p.settings.defaultRemindDays.map(Number)
     : [3, 0];
   return {
-    accounts: rawAccounts.map(a => Object.assign({ creditLimit: 0, statementDay: 0, dueDay: 0 }, a, {
+    accounts: rawAccounts.map(a => Object.assign({ bankName: '', creditLimit: 0, statementDay: 0, dueDay: 0 }, a, {
+      bankName: String(a.bankName || '').trim(),
       initialBalance: Number(a.initialBalance) || 0,
       creditLimit: Number(a.creditLimit) || 0,
       statementDay: Number(a.statementDay) || 0,
@@ -1239,8 +1240,11 @@ function renderHome() {
     <!-- Accounts & Credit Cards Carousel -->
     <section class="col">
       <div class="row-between">
-        <h2 class="sec-title">Kasalarım & Kartlarım</h2>
-        <button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button>
+        <h2 class="sec-title">Kasalarım & Bankalarım</h2>
+        <div class="row" style="gap:10px;">
+          <button class="btn-link" style="color:#2563eb;" onclick="openBankSummaryModal()">🏦 Banka Özeti</button>
+          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka Ekle</button>
+        </div>
       </div>
       <div class="h-scroll">
         ${state.accounts.map(a => {
@@ -1250,10 +1254,11 @@ function renderHome() {
           const used = isCard ? Math.max(0, -bal) : 0;
           const avail = isCard && limit > 0 ? (limit - used) : null;
           const pct = isCard && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+          const subLbl = a.bankName ? (a.bankName + (a.type === 'credit_card' ? ' • Kart' : '')) : (ACCOUNT_TYPE_LABELS[a.type] || 'Hesap');
           return `
             <div class="card acc-card">
               <button style="text-align:left;width:100%;display:flex;flex-direction:column;gap:5px;" onclick="openAccountModal('${a.id}')">
-                <div class="row" style="gap:6px;"><span class="dot" style="background:${a.color};"></span><span class="xs muted truncate">${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}</span></div>
+                <div class="row" style="gap:6px;"><span class="dot" style="background:${a.color};"></span><span class="xs muted truncate">${esc(subLbl)}</span></div>
                 <div class="bold truncate">${esc(a.name)}</div>
                 <div class="extrabold tabular ${bal < 0 ? 'red' : ''}">${fmtMoney(bal)}</div>
                 ${isCard && limit > 0 ? `
@@ -1263,6 +1268,10 @@ function renderHome() {
               ${isCard && bal < 0 ? `<button type="button" class="chip" style="justify-content:center;padding:4px 8px;font-size:11px;margin-top:2px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Borç Öde</button>` : ''}
             </div>`;
         }).join('')}
+        <button class="card acc-card" style="border-style:dashed;justify-content:center;align-items:center;text-align:center;min-width:128px;color:var(--primary);" onclick="openAccountModal(null,'bank')">
+          <div style="font-size:20px;line-height:1;">+</div>
+          <div class="xs bold">Banka / Hesap Ekle</div>
+        </button>
       </div>
     </section>
 
@@ -1923,7 +1932,13 @@ function renderSettings() {
 
   return `
     <div class="col">
-      <div class="row-between"><h2 class="sec-title">Kasalar & Kredi Kartları</h2><button class="btn-link" onclick="openAccountModal()">+ Yeni Hesap</button></div>
+      <div class="row-between">
+        <h2 class="sec-title">Kasalar, Bankalar & Kartlar</h2>
+        <div class="row" style="gap:10px;">
+          <button class="btn-link" style="color:#2563eb;" onclick="openBankSummaryModal()">🏦 Banka Özeti</button>
+          <button class="btn-link" onclick="openAccountModal(null,'bank')">+ Banka Ekle</button>
+        </div>
+      </div>
       <div class="card divide">
         ${state.accounts.map(a => {
           const bal = accountBalance(a.id);
@@ -1931,8 +1946,8 @@ function renderSettings() {
           return `
           <div class="list-btn">
             <button style="text-align:left;" class="grow" onclick="openAccountModal('${a.id}')">
-              <div class="row bold" style="gap:8px;"><span class="dot" style="background:${a.color};"></span>${esc(a.name)}</div>
-              <div class="xs muted">${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}${a.type === 'credit_card' && a.dueDay ? (' • Son ödeme: her ayın ' + a.dueDay + '\'i') : ''}</div>
+              <div class="row bold" style="gap:8px;"><span class="dot" style="background:${a.color};"></span>${esc(accountDisplayName(a))}</div>
+              <div class="xs muted">${a.bankName ? (esc(a.bankName) + ' • ') : ''}${ACCOUNT_TYPE_LABELS[a.type] || 'Hesap'}${a.type === 'credit_card' && a.dueDay ? (' • Son ödeme: her ayın ' + a.dueDay + '\'i') : ''}</div>
             </button>
             <div class="row" style="gap:7px;flex-shrink:0;">
               ${isCardDebt ? `<button type="button" class="chip" style="padding:4px 8px;font-size:11px;border-color:rgba(124,58,237,0.35);color:#7c3aed;" onclick="openCardPayModal('${a.id}')">💳 Öde</button>` : ''}
@@ -2225,10 +2240,18 @@ function openTxModal(defaultType, editId) {
   renderTxModalContent(tx ? tx.type : (defaultType || 'expense'), tx);
   if (tx && tx.hasReceipt) loadTxReceiptPreview(tx.id);
 }
+function accountDisplayName(a) {
+  if (!a) return 'Hesap';
+  const nm = String(a.name || '').trim();
+  const bn = String(a.bankName || '').trim();
+  if (bn && !trLower(nm).includes(trLower(bn))) return bn + ' — ' + nm;
+  return nm || bn || 'Hesap';
+}
 function renderTxModalContent(type, tx) {
   const cats = state.categories.filter(c => c.type === (type === 'income' ? 'income' : 'expense'));
-  const accOpts = state.accounts.map(a => `<option value="${a.id}" ${(tx ? tx.accountId : (state.accounts[0] && state.accounts[0].id)) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
-  const toAccOpts = state.accounts.map(a => `<option value="${a.id}" ${(tx ? tx.toAccountId : ((state.accounts[1] || state.accounts[0])?.id)) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  const fmtAccOpt = (a, sel) => `<option value="${a.id}" ${sel ? 'selected' : ''}>${esc(accountDisplayName(a))} (${fmtMoney(accountBalance(a.id), { forceShow: true })})</option>`;
+  const accOpts = state.accounts.map(a => fmtAccOpt(a, (tx ? tx.accountId : (state.accounts[0] && state.accounts[0].id)) === a.id)).join('');
+  const toAccOpts = state.accounts.map(a => fmtAccOpt(a, (tx ? tx.toAccountId : ((state.accounts[1] || state.accounts[0])?.id)) === a.id)).join('');
   const catOpts = cats.map(c => `<option value="${c.id}" ${(tx ? tx.categoryId : (cats[0] && cats[0].id)) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const txLookup = tx ? `state.transactions.find(t=>t.id==='${tx.id}')||null` : 'null';
   const existingTags = collectAllTags().slice(0, 6);
@@ -2254,9 +2277,15 @@ function renderTxModalContent(type, tx) {
         <input id="tx-amount" type="text" inputmode="text" required oninput="onTxAmountInput(this.value)" value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00 veya 450+320" style="font-size:20px;font-weight:800;margin-top:5px;" />
       </div>
       <div><label class="field-lbl">Açıklama / Başlık</label><input id="tx-title" type="text" oninput="onTxTitleInput(this.value)" value="${esc(tx ? tx.title : '')}" placeholder="Örn: Opet benzin, Migros, Elektrik faturası" /></div>
-      <div><label class="field-lbl">${type === 'transfer' ? 'Gönderen Hesap' : 'Hesap / Kasa'}</label><select id="tx-acc">${accOpts}</select></div>
+      <div>
+        <div class="row-between">
+          <label class="field-lbl" style="margin:0;">${type === 'transfer' ? 'Gönderen Hesap / Banka' : 'Hesap / Banka'}</label>
+          <button type="button" class="btn-link" onclick="openAccountModal(null,'bank')">+ Yeni Banka</button>
+        </div>
+        <select id="tx-acc" style="margin-top:5px;">${accOpts}</select>
+      </div>
       ${type === 'transfer'
-        ? `<div><label class="field-lbl">Alan Hesap</label><select id="tx-to-acc">${toAccOpts}</select></div>`
+        ? `<div><label class="field-lbl">Alan Hesap / Banka</label><select id="tx-to-acc">${toAccOpts}</select></div>`
         : `<div><div class="row-between"><label class="field-lbl" style="margin:0;">Kategori</label><span id="tx-cat-hint" class="xs indigo bold"></span></div><select id="tx-cat" style="margin-top:5px;" onchange="_txCatTouchedManually=true">${catOpts}</select></div>`}
       ${(!tx && type === 'expense') ? `
         <div>
@@ -2343,25 +2372,47 @@ function deleteTx(id, confirmed) {
   saveState(); closeModal(); render(); toast('İşlem silindi.');
 }
 
-// ---- Account Modal (with Credit Card Limit, Statement/Due Days & 1-Tap Pay!) ----
+// ---- Account Modal (Multi-Bank Quick Picker, Credit Card Limit, Statement/Due Days & 1-Tap Pay!) ----
+const QUICK_BANKS = [
+  ['Yapı Kredi', '#2563eb'], ['Ziraat Bankası', '#dc2626'], ['VakıfBank', '#ea580c'],
+  ['Garanti BBVA', '#16a34a'], ['İş Bankası', '#2563eb'], ['Akbank', '#dc2626'],
+  ['Enpara', '#7c3aed'], ['Halkbank', '#2563eb'], ['QNB', '#7c3aed']
+];
 function toggleAccountCcFields(type) {
   const wrap = document.getElementById('acc-cc-fields');
+  const bankWrap = document.getElementById('acc-bank-wrap');
   const bal = document.getElementById('acc-bal');
   const isCard = type === 'credit_card';
   if (wrap) wrap.style.display = isCard ? 'flex' : 'none';
-  if (bal) bal.placeholder = isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0';
+  if (bankWrap) bankWrap.style.display = type === 'cash' ? 'none' : 'flex';
+  if (bal) bal.placeholder = isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0,00';
 }
-function openAccountModal(editId) {
+function pickAccountBank(bankName, color) {
+  const bEl = document.getElementById('acc-bank');
+  const nEl = document.getElementById('acc-name');
+  const tEl = document.getElementById('acc-type');
+  const cEl = document.getElementById('acc-color');
+  if (bEl) bEl.value = bankName;
+  const curType = tEl ? tEl.value : 'bank';
+  if (nEl && (!nEl.value.trim() || nEl.dataset.auto === '1')) {
+    nEl.value = curType === 'credit_card' ? (bankName + ' Kart') : (bankName + ' Vadesiz');
+    nEl.dataset.auto = '1';
+  }
+  if (cEl && color) cEl.value = color;
+}
+function openAccountModal(editId, defaultType) {
   const acc = editId ? state.accounts.find(a => a.id === editId) : null;
-  renderAccountModalContent(acc ? acc.type : 'cash', acc);
+  renderAccountModalContent(acc ? acc.type : (defaultType || 'bank'), acc);
 }
 function renderAccountModalContent(type, acc) {
   const isCard = type === 'credit_card';
+  const isCash = type === 'cash';
   const curBal = acc ? accountBalance(acc.id) : 0;
+  const bankList = (typeof BANK_SUGGESTIONS !== 'undefined' && Array.isArray(BANK_SUGGESTIONS)) ? BANK_SUGGESTIONS : QUICK_BANKS.map(b => b[0]);
   showModal(`
     <form onsubmit="submitAccount(event,'${acc ? acc.id : ''}')" class="col" style="gap:11px;">
       <div class="row-between">
-        <h3 style="margin:0;font-size:16px;font-weight:800;">${acc ? 'Hesabı Düzenle' : 'Yeni Hesap / Kasa'}</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:800;">${acc ? 'Hesabı / Bankayı Düzenle' : 'Yeni Banka / Kasa Hesabı'}</h3>
         <div class="row" style="gap:6px;">
           ${acc && state.accounts.length > 1 ? `<button type="button" class="btn-danger-soft" onclick="deleteAccount('${acc.id}')">Sil</button>` : ''}
           <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
@@ -2369,9 +2420,26 @@ function renderAccountModalContent(type, acc) {
       </div>
       ${acc && isCard && curBal < 0 ? `
         <button type="button" class="btn-primary full" style="background:#7c3aed;" onclick="openCardPayModal('${acc.id}')">💳 Kart Borcu Öde (${fmtMoney(Math.abs(curBal))})</button>` : ''}
-      <div><label class="field-lbl">Hesap Adı</label><input id="acc-name" required value="${esc(acc ? acc.name : '')}" placeholder="Örn: Cüzdan, Garanti, Bonus Kart" /></div>
       <div><label class="field-lbl">Hesap Türü</label><select id="acc-type" onchange="toggleAccountCcFields(this.value)">${Object.entries(ACCOUNT_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-      <div><label class="field-lbl">Açılış Bakiyesi (${state.settings.currency})</label><input id="acc-bal" type="text" inputmode="decimal" value="${acc ? String(acc.initialBalance || 0).replace('.', ',') : '0'}" placeholder="${isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : '0'}" /></div>
+      <div id="acc-bank-wrap" class="col" style="gap:6px;display:${isCash ? 'none' : 'flex'};">
+        <div>
+          <label class="field-lbl">Banka Adı</label>
+          <input id="acc-bank" list="acc-bank-list" value="${esc(acc ? (acc.bankName || '') : '')}" placeholder="Örn: Yapı Kredi, Ziraat Bankası, VakıfBank" />
+          <datalist id="acc-bank-list">${bankList.map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist>
+        </div>
+        <div class="wrap" style="gap:5px;">
+          ${QUICK_BANKS.map(([b, col]) => `<button type="button" class="chip" style="padding:4px 8px;font-size:11px;" onclick="pickAccountBank('${esc(b)}','${col}')">${esc(b)}</button>`).join('')}
+        </div>
+      </div>
+      <div><label class="field-lbl">Hesap Adı</label><input id="acc-name" required value="${esc(acc ? acc.name : '')}" oninput="this.dataset.auto='0'" placeholder="Örn: Yapı Kredi Vadesiz, Ziraat Maaş, Nakit Kasa" /></div>
+      <div>
+        <label class="field-lbl">Açılış / Mevcut Nakit Bakiyesi (${state.settings.currency})</label>
+        <input id="acc-bal" type="text" inputmode="decimal" autocomplete="off" value="${acc ? String(acc.initialBalance || 0).replace('.', ',') : ''}" placeholder="${isCard ? 'Mevcut kart borcu varsa eksi (-) girin' : 'Örn: 150.000,50'}" style="font-size:16px;font-weight:800;" />
+        <div class="row-between" style="margin-top:5px;">
+          <button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="if(typeof applyDecimalQuick==='function')applyDecimalQuick('acc-bal',',')">, (kuruş)</button>
+          <span class="xs muted">Aylık gelir raporunu etkilemez</span>
+        </div>
+      </div>
       <div id="acc-cc-fields" class="col" style="gap:10px;display:${isCard ? 'flex' : 'none'};">
         <div><label class="field-lbl">Kredi Kartı Limiti (${state.settings.currency})</label><input id="acc-limit" type="text" inputmode="decimal" value="${acc && acc.creditLimit ? String(acc.creditLimit).replace('.', ',') : ''}" placeholder="Örn: 100.000" /></div>
         <div class="grid-2">
@@ -2379,14 +2447,17 @@ function renderAccountModalContent(type, acc) {
           <div><label class="field-lbl">Son Ödeme Günü (1-31)</label><input id="acc-due" type="number" min="1" max="31" value="${acc && acc.dueDay ? acc.dueDay : ''}" placeholder="Örn: 25" /></div>
         </div>
       </div>
-      <div><label class="field-lbl">Renk</label><select id="acc-color">${[['#0f6b5b','Zümrüt'],['#2563eb','Mavi'],['#7c3aed','Mor'],['#16a34a','Yeşil'],['#ea580c','Turuncu'],['#dc2626','Kırmızı']].map(([h, l]) => `<option value="${h}" ${(acc ? acc.color : '#0f6b5b') === h ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="field-lbl">Renk</label><select id="acc-color">${[['#2563eb','Mavi'],['#dc2626','Kırmızı'],['#ea580c','Turuncu'],['#16a34a','Yeşil'],['#7c3aed','Mor'],['#0f6b5b','Zümrüt']].map(([h, l]) => `<option value="${h}" ${(acc ? acc.color : (isCash ? '#0f6b5b' : '#2563eb')) === h ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
 }
 function submitAccount(e, editId) {
   e.preventDefault();
-  const name = document.getElementById('acc-name').value.trim();
   const type = document.getElementById('acc-type').value;
+  const bankEl = document.getElementById('acc-bank');
+  const bankName = (type !== 'cash' && bankEl) ? bankEl.value.trim() : '';
+  let name = document.getElementById('acc-name').value.trim();
+  if (!name && bankName) name = type === 'credit_card' ? (bankName + ' Kart') : (bankName + ' Vadesiz');
   const initialBalance = parseAmount(document.getElementById('acc-bal').value) || 0;
   const color = document.getElementById('acc-color').value;
   const limitEl = document.getElementById('acc-limit');
@@ -2398,9 +2469,105 @@ function submitAccount(e, editId) {
   if (!name) return;
   if (editId) {
     const i = state.accounts.findIndex(a => a.id === editId);
-    if (i >= 0) state.accounts[i] = Object.assign({}, state.accounts[i], { name, type, initialBalance, color, creditLimit, statementDay, dueDay });
-  } else state.accounts.push({ id: uid('acc'), name, type, initialBalance, color, creditLimit, statementDay, dueDay });
-  saveState(); closeModal(); render(); toast('Hesap kaydedildi.');
+    if (i >= 0) state.accounts[i] = Object.assign({}, state.accounts[i], { name, bankName, type, initialBalance, color, creditLimit, statementDay, dueDay });
+  } else state.accounts.push({ id: uid('acc'), name, bankName, type, initialBalance, color, creditLimit, statementDay, dueDay });
+  saveState(); closeModal(); render(); toast('Banka / hesap kaydedildi.');
+}
+function openBankSummaryModal() {
+  const bankMap = new Map();
+  function normBankKey(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return { key: '_diger', label: 'Diğer Banka Hesapları' };
+    const low = trLower(s);
+    if (low.includes('yapı kredi') || low.includes('yapi kredi')) return { key: 'yapikredi', label: 'Yapı Kredi' };
+    if (low.includes('ziraat')) return { key: 'ziraat', label: 'Ziraat Bankası' };
+    if (low.includes('vakıf') || low.includes('vakif')) return { key: 'vakifbank', label: 'VakıfBank' };
+    if (low.includes('garanti')) return { key: 'garanti', label: 'Garanti BBVA' };
+    if (low.includes('iş bank') || low.includes('is bank')) return { key: 'isbank', label: 'İş Bankası' };
+    if (low.includes('akbank')) return { key: 'akbank', label: 'Akbank' };
+    if (low.includes('enpara')) return { key: 'enpara', label: 'Enpara' };
+    if (low.includes('halkbank')) return { key: 'halkbank', label: 'Halkbank' };
+    if (low.includes('qnb') || low.includes('finansbank')) return { key: 'qnb', label: 'QNB' };
+    if (low.includes('deniz')) return { key: 'denizbank', label: 'DenizBank' };
+    if (low.includes('kuveyt')) return { key: 'kuveytturk', label: 'Kuveyt Türk' };
+    return { key: low, label: s };
+  }
+  let totalCash = 0, totalBankVadesiz = 0, totalCardDebt = 0, totalDeposit = 0, totalDepositNet = 0;
+  const cashAndCards = [];
+  for (const a of state.accounts) {
+    const bal = accountBalance(a.id);
+    if (a.type === 'cash') { totalCash += bal; cashAndCards.push({ acc: a, bal }); continue; }
+    if (a.type === 'credit_card') { if (bal < 0) totalCardDebt += Math.abs(bal); cashAndCards.push({ acc: a, bal }); continue; }
+    totalBankVadesiz += bal;
+    const bInfo = normBankKey(a.bankName || a.name);
+    if (!bankMap.has(bInfo.key)) bankMap.set(bInfo.key, { label: bInfo.label, vadesiz: 0, vadeli: 0, netInt: 0, accounts: [], depCount: 0 });
+    const g = bankMap.get(bInfo.key);
+    g.vadesiz += bal;
+    g.accounts.push({ acc: a, bal });
+  }
+  for (const dep of (state.deposits || [])) {
+    if (dep.status === 'closed') continue;
+    const m = typeof depositMetrics === 'function' ? depositMetrics(dep) : { principal: Number(dep.principal) || 0, netInterest: 0 };
+    totalDeposit += m.principal;
+    totalDepositNet += m.netInterest;
+    const bInfo = normBankKey(dep.bankName);
+    if (!bankMap.has(bInfo.key)) bankMap.set(bInfo.key, { label: bInfo.label, vadesiz: 0, vadeli: 0, netInt: 0, accounts: [], depCount: 0 });
+    const g = bankMap.get(bInfo.key);
+    g.vadeli += m.principal;
+    g.netInt += m.netInterest;
+    g.depCount++;
+  }
+  const banks = Array.from(bankMap.values()).sort((a, b) => (b.vadesiz + b.vadeli) - (a.vadesiz + a.vadeli));
+  const grandTotal = totalCash + totalBankVadesiz + totalDeposit;
+
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">🏦 Hangi Bankada Ne Kadar Var?</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+      <div class="calc-preview">
+        <div class="row-between xs"><span class="muted">Bankalar Vadesiz Nakit:</span><span class="bold tabular">${fmtMoney(totalBankVadesiz, { forceShow: true })}</span></div>
+        <div class="row-between xs"><span class="muted">Nakit Kasa (Elde):</span><span class="bold tabular">${fmtMoney(totalCash, { forceShow: true })}</span></div>
+        <div class="row-between xs"><span class="muted">Aktif Vadeli Mevduat (Ana Para):</span><span class="bold indigo tabular">${fmtMoney(totalDeposit, { forceShow: true })}</span></div>
+        ${totalDepositNet > 0 ? `<div class="row-between xs"><span class="muted">+ Beklenen Net Faiz Getirisi:</span><span class="bold green tabular">${fmtMoney(totalDepositNet, { forceShow: true, showPlus: true })}</span></div>` : ''}
+        <div class="row-between" style="border-top:1px solid var(--card-bd);padding-top:6px;margin-top:2px;"><span class="bold">Toplam Nakit + Mevduat:</span><span class="extrabold tabular" style="font-size:15px;color:var(--primary);">${fmtMoney(grandTotal, { forceShow: true })}</span></div>
+      </div>
+
+      <div class="col" style="gap:8px;">
+        <div class="xs bold muted">BANKA BAZLI DAĞILIM (VADESİZ + VADELİ)</div>
+        ${banks.length ? banks.map(b => `
+          <div class="card card-pad col" style="gap:6px;">
+            <div class="row-between">
+              <div class="bold">🏦 ${esc(b.label)}</div>
+              <div class="extrabold tabular" style="color:var(--primary);">${fmtMoney(b.vadesiz + b.vadeli, { forceShow: true })}</div>
+            </div>
+            <div class="grid-2 xs" style="background:var(--soft);border-radius:10px;padding:7px 9px;">
+              <div><span class="muted">Vadesiz Nakit:</span><div class="bold tabular">${fmtMoney(b.vadesiz, { forceShow: true })}</div></div>
+              <div><span class="muted">Vadeli (${b.depCount}):</span><div class="bold indigo tabular">${fmtMoney(b.vadeli, { forceShow: true })}</div></div>
+            </div>
+            ${b.accounts.length ? `<div class="col" style="gap:4px;">${b.accounts.map(({ acc, bal }) => `
+              <button type="button" class="row-between xs" style="padding:3px 2px;text-align:left;" onclick="openAccountModal('${acc.id}')">
+                <span class="row" style="gap:6px;"><span class="dot" style="background:${acc.color};"></span><span>${esc(acc.name)}</span></span>
+                <span class="bold tabular">${fmtMoney(bal, { forceShow: true })} ›</span>
+              </button>`).join('')}</div>` : ''}
+          </div>`).join('') : '<div class="xs muted">Henüz banka hesabı veya mevduat yok.</div>'}
+      </div>
+
+      ${cashAndCards.length ? `
+        <div class="col" style="gap:6px;">
+          <div class="xs bold muted">NAKİT KASA & KREDİ KARTLARI</div>
+          <div class="card divide">
+            ${cashAndCards.map(({ acc, bal }) => `
+              <button type="button" class="list-btn" onclick="openAccountModal('${acc.id}')">
+                <div class="row" style="gap:8px;"><span class="dot" style="background:${acc.color};"></span><div><div class="bold">${esc(accountDisplayName(acc))}</div><div class="xs muted">${ACCOUNT_TYPE_LABELS[acc.type] || 'Hesap'}</div></div></div>
+                <span class="extrabold tabular ${bal < 0 ? 'red' : ''}">${fmtMoney(bal, { forceShow: true })}</span>
+              </button>`).join('')}
+          </div>
+        </div>` : ''}
+
+      <button type="button" class="btn-primary full" onclick="openAccountModal(null,'bank')">+ Yeni Banka Hesabı Ekle</button>
+    </div>`);
 }
 function deleteAccount(id, confirmed) {
   if (state.accounts.length <= 1) return;
