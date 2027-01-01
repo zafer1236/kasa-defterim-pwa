@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.4';
+const APP_VERSION = 'v6.5';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -1335,9 +1335,24 @@ function renderHome() {
       </div>
       <div class="hero-amount">${fmtMoney(net)}</div>
       ${hasInvestments ? `
-        <div class="col" style="gap:3px;margin-top:-6px;">
-          <div class="xs" style="opacity:.95;">Likit Varlık: <strong>${fmtMoney(snap.liquidAssets)}</strong>${(snap.totalDebts > 0 || snap.openRec > 0) ? ` • Borç Sonrası: <strong>${fmtMoney(snap.liquidNet)}</strong>` : (depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : '')}</div>
-          ${snap.fixedVal > 0 ? `<div class="xs" style="opacity:.86;">🏠 Ev / Araç / Eşya: <strong>${fmtMoney(snap.fixedVal)}</strong> • Toplam Net: <strong>${fmtMoney(snap.realNetWorth)}</strong></div>` : ''}
+        <div class="grid-2" style="gap:6px 10px;background:rgba(255,255,255,0.10);border-radius:14px;padding:9px 11px;margin-top:-4px;">
+          <div>
+            <div style="font-size:10.5px;opacity:.78;">Likit Varlık</div>
+            <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.liquidAssets)}</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;opacity:.78;">${(snap.totalDebts > 0 || snap.openRec > 0) ? 'Borç Sonrası Net' : 'Beklenen Faiz'}</div>
+            <div class="xs extrabold tabular" style="margin-top:1px;">${(snap.totalDebts > 0 || snap.openRec > 0) ? fmtMoney(snap.liquidNet) : fmtMoney(depSum.totalNetInterest, { showPlus: true })}</div>
+          </div>
+          ${snap.fixedVal > 0 ? `
+          <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;">
+            <div style="font-size:10.5px;opacity:.78;">🏠 Ev / Araç / Eşya</div>
+            <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.fixedVal)}</div>
+          </div>
+          <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:6px;">
+            <div style="font-size:10.5px;opacity:.78;">Genel Net Servet</div>
+            <div class="xs extrabold tabular" style="margin-top:1px;">${fmtMoney(snap.realNetWorth)}</div>
+          </div>` : ''}
         </div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
