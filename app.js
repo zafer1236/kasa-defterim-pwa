@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.5';
+const APP_VERSION = 'v5.6';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -640,8 +640,12 @@ function catById(id) { return state.categories.find(c => c.id === id); }
 function accountBalance(accId) {
   const acc = accById(accId);
   if (!acc) return 0;
+  const today = todayISO();
+  const isCard = acc.type === 'credit_card';
   let bal = Number(acc.initialBalance || 0);
   for (const tx of state.transactions) {
+    // Banka/nakit hesaplarda ileri tarihli taksitler günü gelmeden bugünkü bakiyeyi düşmesin
+    if (!isCard && tx.date && tx.date.slice(0, 10) > today) continue;
     if (tx.type === 'income' && tx.accountId === accId) bal += tx.amount;
     else if (tx.type === 'expense' && tx.accountId === accId) bal -= tx.amount;
     else if (tx.type === 'transfer') {
@@ -2247,6 +2251,34 @@ function accountDisplayName(a) {
   if (bn && !trLower(nm).includes(trLower(bn))) return bn + ' — ' + nm;
   return nm || bn || 'Hesap';
 }
+function findInstallmentSiblings(tx) {
+  if (!tx) return [];
+  if (tx.installmentGroupId) {
+    return state.transactions.filter(t => t.installmentGroupId === tx.installmentGroupId);
+  }
+  const m = String(tx.title || '').match(/^(.+?)\s*\((\d+)\/(\d+)\s*Taksit\)$/i);
+  if (!m) return [];
+  const base = trLower(m[1].trim());
+  const total = m[3];
+  return state.transactions.filter(t => {
+    const tm = String(t.title || '').match(/^(.+?)\s*\((\d+)\/(\d+)\s*Taksit\)$/i);
+    return tm && trLower(tm[1].trim()) === base && tm[3] === total && t.accountId === tx.accountId;
+  });
+}
+function updateTxInstallmentPreview() {
+  const el = document.getElementById('tx-inst-preview');
+  const instEl = document.getElementById('tx-inst');
+  const amtEl = document.getElementById('tx-amount');
+  if (!el || !instEl || !amtEl) return;
+  const n = Math.max(1, Number(instEl.value) || 1);
+  const amt = parseAmount(amtEl.value);
+  if (n > 1 && amt && amt > 0) {
+    const per = Math.round((amt / n) * 100) / 100;
+    el.textContent = `Aylık: ${fmtMoney(per, { forceShow: true })}`;
+  } else {
+    el.textContent = '';
+  }
+}
 function renderTxModalContent(type, tx) {
   const cats = state.categories.filter(c => c.type === (type === 'income' ? 'income' : 'expense'));
   const fmtAccOpt = (a, sel) => `<option value="${a.id}" ${sel ? 'selected' : ''}>${esc(accountDisplayName(a))} (${fmtMoney(accountBalance(a.id), { forceShow: true })})</option>`;
@@ -2255,6 +2287,8 @@ function renderTxModalContent(type, tx) {
   const catOpts = cats.map(c => `<option value="${c.id}" ${(tx ? tx.categoryId : (cats[0] && cats[0].id)) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const txLookup = tx ? `state.transactions.find(t=>t.id==='${tx.id}')||null` : 'null';
   const existingTags = collectAllTags().slice(0, 6);
+  const instSiblings = tx ? findInstallmentSiblings(tx) : [];
+  const instChoices = [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,30,36,48,60];
 
   showModal(`
     <form onsubmit="submitTx(event,'${tx ? tx.id : ''}')" class="col" style="gap:12px;">
@@ -2266,6 +2300,8 @@ function renderTxModalContent(type, tx) {
           <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
         </div>
       </div>
+      ${instSiblings.length > 1 ? `
+        <button type="button" class="btn-danger-soft" style="width:100%;padding:8px 10px;border-radius:12px;" onclick="deleteTxGroup('${tx.id}')">🗑️ Tüm Taksit Grubunu Sil (${instSiblings.length} taksit)</button>` : ''}
       <input type="hidden" id="tx-type" value="${type}" />
       <div class="seg">
         ${[['expense','Gider'],['income','Gelir'],['transfer','Transfer']].map(([k, l]) =>
@@ -2274,7 +2310,7 @@ function renderTxModalContent(type, tx) {
       </div>
       <div>
         <div class="row-between"><label class="field-lbl" style="margin:0;">Toplam Tutar (${state.settings.currency})</label><span id="tx-math-preview" class="xs extrabold green tabular"></span></div>
-        <input id="tx-amount" type="text" inputmode="text" required oninput="onTxAmountInput(this.value)" value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00 veya 450+320" style="font-size:20px;font-weight:800;margin-top:5px;" />
+        <input id="tx-amount" type="text" inputmode="text" required oninput="onTxAmountInput(this.value);updateTxInstallmentPreview()" value="${tx ? String(tx.amount).replace('.', ',') : ''}" placeholder="0,00 veya 450+320" style="font-size:20px;font-weight:800;margin-top:5px;" />
       </div>
       <div><label class="field-lbl">Açıklama / Başlık</label><input id="tx-title" type="text" oninput="onTxTitleInput(this.value)" value="${esc(tx ? tx.title : '')}" placeholder="Örn: Opet benzin, Migros, Elektrik faturası" /></div>
       <div>
@@ -2289,10 +2325,13 @@ function renderTxModalContent(type, tx) {
         : `<div><div class="row-between"><label class="field-lbl" style="margin:0;">Kategori</label><span id="tx-cat-hint" class="xs indigo bold"></span></div><select id="tx-cat" style="margin-top:5px;" onchange="_txCatTouchedManually=true">${catOpts}</select></div>`}
       ${(!tx && type === 'expense') ? `
         <div>
-          <label class="field-lbl">Taksit Sayısı (isteğe bağlı — gelecek aylara otomatik böler)</label>
-          <select id="tx-inst">
+          <div class="row-between">
+            <label class="field-lbl" style="margin:0;">Taksit Sayısı (gelecek aylara böler)</label>
+            <span id="tx-inst-preview" class="xs extrabold indigo tabular"></span>
+          </div>
+          <select id="tx-inst" style="margin-top:5px;" onchange="updateTxInstallmentPreview()">
             <option value="1" selected>Peşin (Tek Çekim)</option>
-            ${[2,3,4,5,6,8,9,10,12,18,24].map(n => `<option value="${n}">${n} Taksit (aylık eşit bölünür)</option>`).join('')}
+            ${instChoices.map(n => `<option value="${n}">${n} Taksit (aylık eşit bölünür)</option>`).join('')}
           </select>
         </div>` : ''}
       <div class="grid-2">
@@ -2338,6 +2377,7 @@ function submitTx(e, editId) {
     }
   } else if (instCount > 1) {
     const perInst = Math.round((amount / instCount) * 100) / 100;
+    const groupId = uid('inst');
     for (let k = 0; k < instCount; k++) {
       const amt = (k === instCount - 1) ? Number((amount - perInst * (instCount - 1)).toFixed(2)) : perInst;
       const newId = uid('tx');
@@ -2347,6 +2387,7 @@ function submitTx(e, editId) {
         title: `${title} (${k + 1}/${instCount} Taksit)`,
         note: note || `Toplam ${fmtMoney(amount, { forceShow: true })} / ${instCount} taksit`,
         date: addMonthsISO(date, k),
+        installmentGroupId: groupId,
         hasReceipt: k === 0 && !!_pendingReceiptDataUrl
       });
     }
@@ -2370,6 +2411,19 @@ function deleteTx(id, confirmed) {
   state.transactions = state.transactions.filter(t => t.id !== id);
   idbDeleteReceipt(id).catch(() => {});
   saveState(); closeModal(); render(); toast('İşlem silindi.');
+}
+function deleteTxGroup(id, confirmed) {
+  const tx = state.transactions.find(t => t.id === id);
+  if (!tx) return;
+  const siblings = findInstallmentSiblings(tx);
+  if (siblings.length <= 1) return deleteTx(id, confirmed);
+  if (!confirmed) {
+    return openConfirmModal('Tüm Taksitleri Sil', `Bu taksit grubundaki ${siblings.length} kaydın tamamı silinecek. Emin misiniz?`, () => deleteTxGroup(id, true));
+  }
+  const delIds = new Set(siblings.map(s => s.id));
+  state.transactions = state.transactions.filter(t => !delIds.has(t.id));
+  for (const did of delIds) idbDeleteReceipt(did).catch(() => {});
+  saveState(); closeModal(); render(); toast(`${siblings.length} taksit kaydı silindi.`);
 }
 
 // ---- Account Modal (Multi-Bank Quick Picker, Credit Card Limit, Statement/Due Days & 1-Tap Pay!) ----
