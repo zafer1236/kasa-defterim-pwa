@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.6';
+const APP_VERSION = 'v5.7';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -128,6 +128,8 @@ function normalizeState(p) {
       notificationsEnabled: !!(p.settings && p.settings.notificationsEnabled),
       lastNotifiedDay: (p.settings && p.settings.lastNotifiedDay) || null,
       lastBackupAt: (p.settings && p.settings.lastBackupAt) || null,
+      backupIntervalDays: [7, 15, 30].includes(Number(p.settings && p.settings.backupIntervalDays)) ? Number(p.settings.backupIntervalDays) : 30,
+      backupEmail: String((p.settings && p.settings.backupEmail) || '').trim(),
       defaultRemindDays: defRemind,
       priceMode: (p.settings && p.settings.priceMode === 'sell') ? 'sell' : 'buy'
     }
@@ -450,8 +452,9 @@ function backupDaysAgo() {
 function shouldRemindBackup() {
   const hasData = state.transactions.length + state.debts.length + state.deposits.length + state.rentals.length + state.goldItems.length + state.fxItems.length + state.otherAssets.length + state.goals.length >= 5;
   if (!hasData) return false;
+  const interval = Number(state.settings && state.settings.backupIntervalDays) || 30;
   const ago = backupDaysAgo();
-  return ago === null || ago >= 30;
+  return ago === null || ago >= interval;
 }
 function computeRealNetWorthSnapshot() {
   let cashPos = 0, cardDebt = 0;
@@ -1132,12 +1135,15 @@ function renderHome() {
     ${!storageAvailable ? '<div class="alert-box alert-amber xs"><strong>Bilgi:</strong> Bu görüntüleyici kalıcı depolamayı kısıtlıyor. Veriler için Safari Ana Ekran uygulamasını kullanın.</div>' : ''}
 
     ${backupWarn ? `
-      <div class="alert-box alert-blue row-between">
+      <div class="alert-box alert-blue row-between" style="gap:8px;">
         <div class="grow">
           <div class="xs extrabold blue">💾 Yedekleme Hatırlatması</div>
-          <div class="xs muted" style="margin-top:2px;">${state.settings.lastBackupAt ? ('Son yedeğinizin üzerinden ' + backupDaysAgo() + ' gün geçti.') : 'Verileriniz %100 bu telefonda duruyor; ara sıra JSON yedek almanız önerilir.'}</div>
+          <div class="xs muted" style="margin-top:2px;">${state.settings.lastBackupAt ? ('Son yedeğinizin üzerinden ' + backupDaysAgo() + ' gün geçti.') : 'Verileriniz %100 bu telefonda duruyor; e-posta veya iCloud yedeği almanız önerilir.'}</div>
         </div>
-        <button class="btn-primary" style="background:#2563eb;padding:6px 10px;font-size:12px;" onclick="exportJsonBackup()">Yedekle</button>
+        <div class="row" style="gap:5px;flex-shrink:0;">
+          <button class="btn-primary" style="background:#2563eb;padding:6px 9px;font-size:12px;" onclick="shareBackupByEmail()">📧 Mail</button>
+          <button class="chip" style="padding:5px 8px;font-size:11.5px;" onclick="exportJsonBackup()">İndir</button>
+        </div>
       </div>` : ''}
 
     <section class="hero">
@@ -2004,8 +2010,24 @@ function renderSettings() {
     </div>
 
     <div class="col">
-      <h2 class="sec-title">Yedekleme, PDF & Dışa Aktarma</h2>
+      <h2 class="sec-title">Yedekleme, Mail & Dışa Aktarma</h2>
       <div class="card divide">
+        <button class="list-btn" onclick="shareBackupByEmail()"><div><div class="bold blue">📧 Mail / iCloud ile Yedekle (Paylaş)</div><div class="xs muted">iPhone paylaşım menüsüyle .json dosyasını doğrudan e-postana gönder • ${lastBkp}</div></div><span class="xs extrabold blue">Gönder</span></button>
+        <div class="card-pad col" style="gap:9px;">
+          <div class="row-between">
+            <div class="bold xs">Periyodik Yedekleme Sıklığı</div>
+            <span class="xs muted">${state.settings.backupIntervalDays === 7 ? 'Haftalık' : state.settings.backupIntervalDays === 15 ? '15 Günde Bir' : 'Aylık'}</span>
+          </div>
+          <div class="row" style="gap:6px;">
+            ${[[7,'Haftalık (7g)'],[15,'15 Gün'],[30,'Aylık (30g)']].map(([d, l]) =>
+              `<button class="chip ${(state.settings.backupIntervalDays || 30) === d ? 'active' : ''}" onclick="setBackupInterval(${d})">${l}</button>`
+            ).join('')}
+          </div>
+          <div class="row" style="gap:6px;">
+            <input id="set-bkp-email" type="email" value="${esc(state.settings.backupEmail || '')}" placeholder="Yedek e-posta adresiniz (isteğe bağlı)" onchange="saveBackupEmail(this.value)" style="padding:8px 10px;font-size:12.5px;" />
+          </div>
+          <button class="btn-primary full" style="background:#2563eb;padding:9px;font-size:12.5px;" onclick="exportBackupReminderCalendar()">🔔 Tekrarlayan iPhone Yedek Alarmı Kur</button>
+        </div>
         <button class="list-btn" onclick="exportPrintableReport()"><div><div class="bold">📄 Aylık Özet PDF / Yazdır</div><div class="xs muted">Net servet, nakit akışı, mevduat ve kira raporu</div></div><span class="xs extrabold indigo">PDF</span></button>
         <button class="list-btn" onclick="exportJsonBackup()"><div><div class="bold">JSON Tam Yedek İndir</div><div class="xs muted">${lastBkp}</div></div><span class="xs extrabold" style="color:#0f6b5b;">İndir</span></button>
         <button class="list-btn" onclick="document.getElementById('json-file-input').click()"><div><div class="bold">JSON Yedekten Geri Yükle</div><div class="xs muted">Eski veya yeni yedek dosyasını içe aktar</div></div><span class="xs extrabold blue">Seç</span></button>
@@ -3419,6 +3441,76 @@ function exportJsonBackup() {
   downloadBlob('kasa_defterim_yedek_' + todayISO() + '.json', JSON.stringify({ app: 'kasa_defterim_local', version: 4, exportedAt: new Date().toISOString(), state }, null, 2), 'application/json');
   render();
   toast('JSON yedeği indirildi.');
+}
+function setBackupInterval(days) {
+  state.settings.backupIntervalDays = [7, 15, 30].includes(Number(days)) ? Number(days) : 30;
+  saveState();
+  render();
+  const lbl = state.settings.backupIntervalDays === 7 ? 'Haftalık (7 gün)' : state.settings.backupIntervalDays === 15 ? '15 günde bir' : 'Aylık (30 gün)';
+  toast('Yedekleme sıklığı: ' + lbl);
+}
+function saveBackupEmail(val) {
+  state.settings.backupEmail = String(val || '').trim();
+  saveState();
+  toast(state.settings.backupEmail ? 'Yedek e-posta adresi kaydedildi.' : 'Yedek e-posta adresi temizlendi.');
+}
+async function shareBackupByEmail() {
+  const emailEl = document.getElementById('set-bkp-email');
+  if (emailEl && emailEl.value && emailEl.value.trim()) state.settings.backupEmail = emailEl.value.trim();
+  const today = todayISO();
+  const filename = 'kasa_defterim_yedek_' + today + '.json';
+  state.settings.lastBackupAt = today;
+  saveState();
+  const payload = JSON.stringify({ app: 'kasa_defterim_local', version: 4, exportedAt: new Date().toISOString(), state }, null, 2);
+  const snap = computeRealNetWorthSnapshot();
+  const emailHint = state.settings.backupEmail ? ('\nHedef E-posta: ' + state.settings.backupEmail) : '';
+  const summaryText = `Kasa Defterim Tam Yedek (${fmtDateShort(today)})\nGerçek Net Servet: ${fmtMoney(snap.realNetWorth, { forceShow: true })}\nHesap: ${state.accounts.length} • Mevduat: ${state.deposits.length} • İşlem: ${state.transactions.length}${emailHint}\n\nGeri yüklemek için: Kasa Defterim → Ayarlar → JSON Yedekten Geri Yükle`;
+
+  try {
+    if (typeof File !== 'undefined' && navigator.share) {
+      const file = new File([payload], filename, { type: 'application/json' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: 'Kasa Defterim Yedeği (' + today + ')',
+          text: summaryText,
+          files: [file]
+        });
+        render();
+        toast('Yedek paylaşım penceresinden gönderildi!');
+        return;
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      render();
+      return;
+    }
+  }
+
+  // Fallback for browsers without native file sharing: download JSON + open Mail composer
+  downloadBlob(filename, payload, 'application/json');
+  render();
+  const to = encodeURIComponent(state.settings.backupEmail || '');
+  const subj = encodeURIComponent('Kasa Defterim Yedeği (' + today + ')');
+  const body = encodeURIComponent(summaryText + '\n\n(İndirilen ' + filename + ' dosyasını bu e-postaya ekleyip kendinize gönderin.)');
+  try { window.location.href = `mailto:${to}?subject=${subj}&body=${body}`; } catch (e) {}
+  toast('JSON indirildi ve Mail uygulaması açıldı.');
+}
+function exportBackupReminderCalendar() {
+  const emailEl = document.getElementById('set-bkp-email');
+  if (emailEl && emailEl.value && emailEl.value.trim()) { state.settings.backupEmail = emailEl.value.trim(); saveState(); }
+  const interval = Number(state.settings.backupIntervalDays) || 30;
+  const rrule = interval === 7 ? 'FREQ=WEEKLY' : interval === 15 ? 'FREQ=WEEKLY;INTERVAL=2' : 'FREQ=MONTHLY';
+  const startIso = interval === 30 ? addMonthsISO(todayISO(), 1) : addDaysISO(todayISO(), interval === 7 ? 7 : 14);
+  const perLbl = interval === 7 ? 'Haftalık' : interval === 15 ? '15 Günlük' : 'Aylık';
+  const toNote = state.settings.backupEmail ? (' Hedef mail: ' + state.settings.backupEmail + '.') : '';
+  downloadIcs('kasa_yedekleme_alarmi.ics', [{
+    date: startIso,
+    title: `💾 Kasa Defterim ${perLbl} Yedek Zamanı (Mail / iCloud)`,
+    description: `Kasa Defterim uygulamasını açıp Ayarlar → Mail / iCloud ile Yedekle butonuna basarak .json yedeğinizi gönderin.${toNote}`,
+    rrule,
+    remindDays: [0]
+  }]);
 }
 function csvEsc(v) { const s = String(v == null ? '' : v).replace(/[\r\n]+/g, ' '); return /[;",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportTransactionsCsv() {
