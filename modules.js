@@ -643,6 +643,10 @@ function renderRentalsSection() {
           ${list.length ? '<button class="btn-link" onclick="exportRentalsCsv()">CSV</button>' : ''}
         </div>
       </div>
+      ${rYear < now.getFullYear() ? `
+        <div class="alert-box alert-blue xs">
+          <strong>🗂️ ${rYear} Geçmiş Yıl Arşiv Modu:</strong> İşaretlediğiniz aylar <strong>bugünkü banka/kasa bakiyenizi değiştirmez</strong>; sadece ${rYear} raporlarına ve <strong>🏛️ GİB Kira Beyanı ("Tahsil Edilenleri Çek")</strong> hesabına eklenir.
+        </div>` : ''}
       ${list.length ? list.map(r => {
         const paid = isRentalPaidThisMonth(r);
         const dueIso = rentalCurrentDueISO(r);
@@ -1694,17 +1698,21 @@ function toggleRentalMonth(rentId, monthKey) {
   const txId = uid('tx');
   r.lastTxByMonth = r.lastTxByMonth || {};
   r.lastTxByMonth[monthKey] = txId;
-  const txDate = rentalDueISOForMonth(r.dueDay, yy, (mm || 1) - 1);
+  const txDate = monthKey === currentMonthKey() ? todayISO() : rentalDueISOForMonth(r.dueDay, yy, (mm || 1) - 1);
   const safeAccId = accById(r.accountId) ? r.accountId : (state.accounts[0] && state.accounts[0].id);
+  const isPastYear = yy < new Date().getFullYear();
   state.transactions.unshift({
     id: txId, type: 'income', amount: r.amount, accountId: safeAccId,
     toAccountId: null, categoryId: 'c_rent_in',
     title: 'Kira Geliri: ' + r.propertyName,
-    note: monthLabel + (r.tenantName ? (' • Kiracı: ' + r.tenantName) : ''),
-    date: txDate
+    note: (isPastYear ? '[Geçmiş Arşiv] ' : '') + monthLabel + (r.tenantName ? (' • Kiracı: ' + r.tenantName) : ''),
+    date: txDate,
+    archiveOnly: isPastYear
   });
   saveState(); render();
-  toast(`${r.propertyName} — ${monthLabel} tahsil edildi ve kasaya işlendi!`);
+  toast(isPastYear
+    ? `${r.propertyName} — ${monthLabel} geçmiş arşiv olarak işlendi (bakiyeyi etkilemez, GİB raporuna eklendi).`
+    : `${r.propertyName} — ${monthLabel} tahsil edildi ve kasaya işlendi!`);
 }
 
 // ============================================================================
@@ -1779,7 +1787,7 @@ function compute30DayCashflow() {
 
   // 6. Future-dated bank/cash transactions (e.g. installments) within next 30 days
   for (const tx of state.transactions) {
-    if (!tx.date || tx.type === 'transfer') continue;
+    if (!tx.date || tx.type === 'transfer' || tx.archiveOnly) continue;
     const acc = accById(tx.accountId);
     if (!acc || acc.type === 'credit_card') continue;
     const diff = daysUntil(tx.date);

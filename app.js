@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.1';
+const APP_VERSION = 'v6.2';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -655,6 +655,8 @@ function accountBalance(accId) {
   const isCard = acc.type === 'credit_card';
   let bal = Number(acc.initialBalance || 0);
   for (const tx of state.transactions) {
+    // Geçmiş / arşiv kayıtları bugünkü kasa/banka bakiyesini etkilemez (rapor & GİB hesabında yer alır)
+    if (tx.archiveOnly) continue;
     // Banka/nakit hesaplarda ileri tarihli taksitler günü gelmeden bugünkü bakiyeyi düşmesin
     if (!isCard && tx.date && tx.date.slice(0, 10) > today) continue;
     if (tx.type === 'income' && tx.accountId === accId) bal += tx.amount;
@@ -1266,7 +1268,7 @@ function renderTxRow(tx, showDate) {
   const isInc = tx.type === 'income', isExp = tx.type === 'expense', isTrf = tx.type === 'transfer';
   const color = isInc ? '#16a34a' : isExp ? '#dc2626' : '#2563eb';
   const badgeColor = isTrf ? '#2563eb' : ((cat && cat.color) || color);
-  const isFutureBank = acc && acc.type !== 'credit_card' && tx.date && tx.date.slice(0, 10) > todayISO();
+  const isFutureBank = !tx.archiveOnly && acc && acc.type !== 'credit_card' && tx.date && tx.date.slice(0, 10) > todayISO();
   const sub = isTrf
     ? ((acc ? acc.name : 'Hesap') + ' → ' + (toAcc ? toAcc.name : 'Hesap'))
     : ((cat ? cat.name : (isInc ? 'Gelir' : 'Gider')) + ' • ' + (acc ? acc.name : 'Hesap'));
@@ -1274,7 +1276,7 @@ function renderTxRow(tx, showDate) {
     <button class="tx-row" onclick="openTxModal('${tx.type}','${tx.id}')">
       <div class="tx-badge" style="background:${badgeColor}20;color:${badgeColor};">${isTrf ? '⇄' : isInc ? '↑' : '↓'}</div>
       <div class="grow">
-        <div class="tx-title truncate">${esc(tx.title)}${tx.hasReceipt ? ' <span title="Fiş fotoğrafı ekli" style="font-size:12px;">📷</span>' : ''}${isFutureBank ? ' <span class="badge-pill" style="background:rgba(37,99,235,0.12);color:#2563eb;font-size:10px;vertical-align:middle;">🗓️ İleri</span>' : ''}</div>
+        <div class="tx-title truncate">${esc(tx.title)}${tx.hasReceipt ? ' <span title="Fiş fotoğrafı ekli" style="font-size:12px;">📷</span>' : ''}${tx.archiveOnly ? ' <span class="badge-pill" style="background:rgba(100,116,139,0.16);color:var(--muted);font-size:10px;vertical-align:middle;">🗂️ Arşiv</span>' : ''}${isFutureBank ? ' <span class="badge-pill" style="background:rgba(37,99,235,0.12);color:#2563eb;font-size:10px;vertical-align:middle;">🗓️ İleri</span>' : ''}</div>
         <div class="xs muted truncate">${esc(sub)}${showDate ? ' • ' + fmtDateShort(tx.date) : ''}</div>
         ${tx.note ? `<div class="xs muted truncate" style="font-style:italic;opacity:.8;">${esc(tx.note)}</div>` : ''}
       </div>
@@ -2542,9 +2544,14 @@ function renderTxModalContent(type, tx) {
           </select>
         </div>` : ''}
       <div class="grid-2">
-        <div><label class="field-lbl">Tarih</label><input id="tx-date" type="date" value="${tx ? tx.date.slice(0, 10) : todayISO()}" /></div>
+        <div><label class="field-lbl">Tarih</label><input id="tx-date" type="date" value="${tx ? tx.date.slice(0, 10) : todayISO()}" onchange="onTxDateChange(this.value)" /></div>
         <div><label class="field-lbl">Not / #Etiket</label><input id="tx-note" type="text" value="${esc(tx ? tx.note : '')}" placeholder="Örn: #tatil #araba" /></div>
       </div>
+      ${type !== 'transfer' ? `
+        <label class="row xs bold" style="padding:2px 2px;">
+          <input id="tx-archive" type="checkbox" ${tx && tx.archiveOnly ? 'checked' : ''} onchange="this.dataset.touched='1'" />
+          <span>🗂️ Geçmiş / Arşiv kaydı (bugünkü banka bakiyesini etkileme)</span>
+        </label>` : ''}
       ${existingTags.length ? `<div class="wrap">${existingTags.map(t => `<button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="appendTagToNote('${esc(t.tag)}')">+ ${esc(t.tag)}</button>`).join('')}</div>` : ''}
       <div class="col" style="gap:6px;">
         <div class="row-between">
@@ -2557,6 +2564,12 @@ function renderTxModalContent(type, tx) {
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
   if (_pendingReceiptDataUrl) renderTxReceiptPreview(_pendingReceiptDataUrl);
+}
+function onTxDateChange(val) {
+  const chk = document.getElementById('tx-archive');
+  if (!chk || chk.dataset.touched === '1') return;
+  const curYearStart = new Date().getFullYear() + '-01-01';
+  if (val && val < curYearStart) chk.checked = true;
 }
 function submitTx(e, editId) {
   e.preventDefault();
@@ -2571,6 +2584,8 @@ function submitTx(e, editId) {
   if (!title) title = type === 'transfer' ? ((accById(accountId)?.name || 'Hesap') + ' → ' + (accById(toAccountId)?.name || 'Hesap')) : (catById(categoryId)?.name || 'İşlem');
   const date = document.getElementById('tx-date').value || todayISO();
   const note = document.getElementById('tx-note').value.trim();
+  const archiveEl = document.getElementById('tx-archive');
+  const archiveOnly = (type !== 'transfer') && !!(archiveEl && archiveEl.checked);
   const instEl = document.getElementById('tx-inst');
   const instCount = (!editId && type === 'expense' && instEl) ? Math.max(1, Number(instEl.value) || 1) : 1;
 
@@ -2579,7 +2594,7 @@ function submitTx(e, editId) {
     const i = state.transactions.findIndex(t => t.id === editId);
     if (i >= 0) {
       const hasReceipt = _pendingReceiptRemoved ? false : (_pendingReceiptDataUrl ? true : !!state.transactions[i].hasReceipt);
-      state.transactions[i] = Object.assign({}, state.transactions[i], { type, amount, accountId, toAccountId, categoryId, title, date, note, hasReceipt });
+      state.transactions[i] = Object.assign({}, state.transactions[i], { type, amount, accountId, toAccountId, categoryId, title, date, note, archiveOnly, hasReceipt });
       receiptTargetId = editId;
     }
   } else if (instCount > 1) {
@@ -2595,6 +2610,7 @@ function submitTx(e, editId) {
         note: note || `Toplam ${fmtMoney(amount, { forceShow: true })} / ${instCount} taksit`,
         date: addMonthsISO(date, k),
         installmentGroupId: groupId,
+        archiveOnly,
         hasReceipt: k === 0 && !!_pendingReceiptDataUrl
       });
     }
@@ -2602,8 +2618,8 @@ function submitTx(e, editId) {
   } else {
     const newId = uid('tx');
     receiptTargetId = newId;
-    state.transactions.unshift({ id: newId, type, amount, accountId, toAccountId, categoryId, title, date, note, hasReceipt: !!_pendingReceiptDataUrl });
-    toast('İşlem kaydedildi.');
+    state.transactions.unshift({ id: newId, type, amount, accountId, toAccountId, categoryId, title, date, note, archiveOnly, hasReceipt: !!_pendingReceiptDataUrl });
+    toast(archiveOnly ? 'Geçmiş arşiv kaydı eklendi (bakiyeyi etkilemedi).' : 'İşlem kaydedildi.');
   }
   if (receiptTargetId) {
     if (_pendingReceiptRemoved) idbDeleteReceipt(receiptTargetId).catch(() => {});
