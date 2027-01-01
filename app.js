@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.3';
+const APP_VERSION = 'v6.4';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -1788,6 +1788,34 @@ function renderGoldSection() {
       </div>
     </div>
 
+    ${items.length >= 2 ? (() => {
+      const grp = {};
+      for (const it of items) {
+        const t = goldTypeById(it.typeId);
+        if (!grp[t.id]) grp[t.id] = { t, count: 0, grams: 0, val: 0 };
+        grp[t.id].count += Number(it.count || 0);
+        grp[t.id].grams += goldItemTotalGrams(it);
+        grp[t.id].val += goldItemCurrentValue(it);
+      }
+      const rows = Object.values(grp).sort((a, b) => b.val - a.val);
+      return `
+        <div class="card card-pad col" style="gap:7px;">
+          <div class="row-between">
+            <h2 class="sec-title">📊 Tür Bazlı Altın Özeti</h2>
+            <span class="xs muted">${rows.length} farklı tür</span>
+          </div>
+          <div class="col" style="gap:5px;">
+            ${rows.map(g => {
+              const qStr = g.t.unit === 'gr' ? fmtGrams(g.grams) : (g.count + ' adet • ' + fmtGrams(g.grams));
+              return `<div class="row-between xs" style="background:var(--soft);border-radius:10px;padding:7px 10px;">
+                <span class="bold">${esc(g.t.shortLabel)} <span class="muted" style="font-weight:600;">(${qStr})</span></span>
+                <span class="extrabold tabular amber">${fmtMoney(g.val)}</span>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    })() : ''}
+
     <div class="col" style="gap:8px;">
       <div class="row-between"><h2 class="sec-title">Altın & Bilezik Varlıklarım</h2>${items.length ? '<button class="btn-link" onclick="exportGoldCsv()">CSV İndir</button>' : ''}</div>
       ${items.length ? items.map(item => {
@@ -2052,7 +2080,30 @@ function renderReports() {
           <div class="row-between xs"><span class="bold" style="color:#0f766e;">🏠 Ev / Araç / Eşya (Ayrı Hesaplanır) ›</span><span class="extrabold tabular" style="color:#0f766e;">${fmtMoney(fixedVal)}</span></div>
           <div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:5px;"><span class="muted">Genel Toplam Net Servet (Mülk Dahil):</span><span class="bold tabular ${realNetWorth >= 0 ? 'green' : 'red'}">${fmtMoney(realNetWorth)}</span></div>
         </button>` : ''}
+      ${(() => {
+        if ((state.settings.currency || '₺') !== '₺') return '';
+        const usdR = fxRate('USD'), eurR = fxRate('EUR'), hasR = goldUnitPrice('hasAltin') || goldUnitPrice('gram24');
+        if (!usdR && !eurR && !hasR) return '';
+        const fmtEq = (val) => {
+          const p = [];
+          if (usdR > 0) p.push(Math.round(val / usdR).toLocaleString('tr-TR') + ' $');
+          if (eurR > 0) p.push(Math.round(val / eurR).toLocaleString('tr-TR') + ' €');
+          if (hasR > 0) {
+            const gr = val / hasR;
+            p.push(gr >= 1000 ? ((gr / 1000).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' kg Has') : (gr.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' gr Has'));
+          }
+          return p.join(' • ');
+        };
+        return `
+          <div class="calc-preview" style="gap:4px;">
+            <div class="xs bold blue">💱 Servetin Döviz & Has Altın Karşılığı</div>
+            <div class="xs muted">Likit (${fmtMoney(liquidAssets)}): <strong style="color:var(--fg);">${fmtEq(liquidAssets)}</strong></div>
+            ${fixedVal > 0 ? `<div class="xs muted">Genel Net (${fmtMoney(realNetWorth)}): <strong style="color:var(--fg);">${fmtEq(realNetWorth)}</strong></div>` : ''}
+          </div>`;
+      })()}
     </div>
+
+    ${typeof renderPassiveIncomeCard === 'function' ? renderPassiveIncomeCard() : ''}
 
     <div class="card card-pad col" style="gap:8px;">
       <div class="row-between">
@@ -3308,6 +3359,25 @@ function openGoldItemModal(editId) {
   const item = editId ? state.goldItems.find(x => x.id === editId) : null;
   renderGoldItemForm(item ? item.typeId : 'gram24', item);
 }
+function updateGoldItemPreview() {
+  const box = document.getElementById('gold-live-preview');
+  const typeEl = document.getElementById('gold-type');
+  if (!box || !typeEl) return;
+  const t = goldTypeById(typeEl.value);
+  const count = Math.max(0, parseAmount(document.getElementById('gold-count')?.value) || 0);
+  const grams = t.unit === 'gr' ? Math.max(0, parseAmount(document.getElementById('gold-grams')?.value) || 0) : t.gramsPerUnit;
+  const units = t.unit === 'gr' ? (grams * count) : count;
+  const totalGr = grams * count;
+  const pureGr = totalGr * (t.purity || 0);
+  const unitPrice = goldUnitPrice(t.id);
+  const estVal = units * unitPrice;
+  if (totalGr <= 0) { box.style.display = 'none'; return; }
+  box.style.display = 'flex';
+  const multNote = (t.unit === 'gr' && count > 1) ? `${count.toLocaleString('tr-TR')} adet × ${fmtGrams(grams)} = ` : '';
+  box.innerHTML = `
+    <div class="row-between xs"><span class="muted">Toplam Ağırlık:</span><span class="bold tabular">${multNote}${fmtGrams(totalGr)}${pureGr > 0 ? ' (' + fmtGrams(pureGr) + ' has)' : ''}</span></div>
+    <div class="row-between xs"><span class="muted">Güncel Piyasa Değeri:</span><span class="extrabold amber tabular">${unitPrice > 0 ? fmtMoney(estVal, { forceShow: true }) : 'Fiyat girilmedi'}</span></div>`;
+}
 function renderGoldItemForm(typeId, item) {
   const t = goldTypeById(typeId), isGram = t.unit === 'gr', curUnit = goldUnitPrice(typeId);
   const itemLookup = item ? `state.goldItems.find(x=>x.id==='${item.id}')||null` : 'null';
@@ -3315,13 +3385,14 @@ function renderGoldItemForm(typeId, item) {
     <form onsubmit="submitGoldItem(event,'${item ? item.id : ''}')" class="col" style="gap:11px;">
       <div class="row-between"><h3 style="margin:0;font-size:16px;font-weight:800;">${item ? 'Altın Kaydını Düzenle' : 'Yeni Altın / Bilezik Ekle'}</h3><div class="row">${item ? `<button type="button" class="btn-danger-soft" onclick="deleteGoldItem('${item.id}')">Sil</button>` : ''}<button type="button" class="btn-muted" onclick="closeModal()">Kapat</button></div></div>
       <div><label class="field-lbl">Altın Türü</label><select id="gold-type" onchange="renderGoldItemForm(this.value,${itemLookup})">${GOLD_TYPES.map(g => `<option value="${g.id}" ${g.id === typeId ? 'selected' : ''}>${g.label}</option>`).join('')}</select></div>
-      <div><label class="field-lbl">Açıklama</label><input id="gold-title" value="${esc(item ? item.title : '')}" placeholder="${isGram ? 'Örn: 22 ayar burma bilezik' : 'Örn: Düğün çeyrekleri'}" /></div>
+      <div><label class="field-lbl">Açıklama</label><input id="gold-title" value="${esc(item ? item.title : '')}" placeholder="${isGram ? 'Örn: 22 ayar burma bilezik, Ajda' : 'Örn: Düğün çeyrekleri, Gremse'}" /></div>
       ${isGram ? `
         <div class="grid-2">
-          <div><label class="field-lbl">Gram (1 parça / toplam gr)</label><input id="gold-grams" required type="text" inputmode="decimal" value="${item ? String(item.grams || '').replace('.', ',') : ''}" placeholder="Örn: 20,5" style="font-weight:800;" /></div>
-          <div><label class="field-lbl">Adet (ör. 2 bilezik)</label><input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" /></div>
+          <div><label class="field-lbl">1 Adedin Gramı (gr)</label><input id="gold-grams" required type="text" inputmode="decimal" oninput="updateGoldItemPreview()" value="${item ? String(item.grams || '').replace('.', ',') : ''}" placeholder="Örn: 10 (tanesi)" style="font-weight:800;" /></div>
+          <div><label class="field-lbl">Adet (kaç parça)</label><input id="gold-count" required type="text" inputmode="decimal" oninput="updateGoldItemPreview()" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" /></div>
         </div>` : `
-        <div><label class="field-lbl">Adet (1 adet = ${t.gramsPerUnit} gr)</label><input id="gold-count" required type="text" inputmode="decimal" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" style="font-size:18px;font-weight:800;" /><input id="gold-grams" type="hidden" value="${t.gramsPerUnit}" /></div>`}
+        <div><label class="field-lbl">Adet (1 adet = ${t.gramsPerUnit} gr)</label><input id="gold-count" required type="text" inputmode="decimal" oninput="updateGoldItemPreview()" value="${item ? String(item.count || 1).replace('.', ',') : '1'}" style="font-size:18px;font-weight:800;" /><input id="gold-grams" type="hidden" value="${t.gramsPerUnit}" /></div>`}
+      <div id="gold-live-preview" class="calc-preview" style="display:none;gap:4px;"></div>
       <div class="grid-2">
         <div><label class="field-lbl">Alış Birim Fiyatı</label><input id="gold-buy" type="text" inputmode="decimal" value="${item && item.buyUnitPrice ? String(item.buyUnitPrice).replace('.', ',') : (curUnit > 0 && !item ? curUnit.toFixed(2).replace('.', ',') : '')}" placeholder="${isGram ? '1 gr alış ₺' : '1 adet alış ₺'}" /></div>
         <div><label class="field-lbl">Tarih</label><input id="gold-date" type="date" value="${item && item.date ? item.date : todayISO()}" /></div>
@@ -3332,6 +3403,7 @@ function renderGoldItemForm(typeId, item) {
       <div><label class="field-lbl">Not</label><input id="gold-note" value="${esc(item ? item.note : '')}" placeholder="Kuyumcu, saklama yeri vb." /></div>
       <button type="submit" class="btn-primary full" style="background:#b47312;">Kaydet</button>
     </form>`);
+  updateGoldItemPreview();
 }
 function submitGoldItem(e, editId) {
   e.preventDefault();

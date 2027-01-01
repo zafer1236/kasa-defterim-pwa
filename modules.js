@@ -2089,19 +2089,33 @@ function buildPrintableReportBody() {
   const goals = state.goals || [];
   const fm = v => fmtMoney(v, { forceShow: true });
 
+  const goldSum = goldPortfolioSummary();
+  const fxSum = fxPortfolioSummary();
+  const usdR = fxRate('USD'), eurR = fxRate('EUR'), hasR = goldUnitPrice('hasAltin') || goldUnitPrice('gram24');
+  const eqLine = (val) => {
+    const parts = [];
+    if (usdR > 0) parts.push(Math.round(val / usdR).toLocaleString('tr-TR') + ' $');
+    if (eurR > 0) parts.push(Math.round(val / eurR).toLocaleString('tr-TR') + ' €');
+    if (hasR > 0) {
+      const gr = val / hasR;
+      parts.push(gr >= 1000 ? ((gr / 1000).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' kg Has') : (gr.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' gr Has'));
+    }
+    return parts.join(' • ');
+  };
+
   return `
   <h1>Kasa Defterim — Kişisel Finans Raporu</h1>
   <div class="pr-sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
 
   <div class="pr-grid">
-    <div class="pr-box"><div class="pr-lbl">Likit / Finansal Varlık</div><div class="pr-val">${fm(liquidAssets)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Likit / Finansal Varlık</div><div class="pr-val">${fm(liquidAssets)}</div>${eqLine(liquidAssets) ? `<div class="pr-lbl" style="margin-top:2px;">${eqLine(liquidAssets)}</div>` : ''}</div>
     <div class="pr-box"><div class="pr-lbl">Toplam Borçlar</div><div class="pr-val red">${fm(totalDebts)}</div></div>
     <div class="pr-box"><div class="pr-lbl">Net Finansal (Borç Sonrası)</div><div class="pr-val ${liquidNet >= 0 ? 'g' : 'red'}">${fm(liquidNet)}</div></div>
   </div>
   ${fixedVal > 0 ? `
   <div class="pr-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0;">
     <div class="pr-box"><div class="pr-lbl">🏠 Ev / Araç / Eşya (Ayrı Hesaplanır)</div><div class="pr-val">${fm(fixedVal)}</div></div>
-    <div class="pr-box"><div class="pr-lbl">Genel Net Servet (Mülk Dahil)</div><div class="pr-val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Genel Net Servet (Mülk Dahil)</div><div class="pr-val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div>${eqLine(realNetWorth) ? `<div class="pr-lbl" style="margin-top:2px;">${eqLine(realNetWorth)}</div>` : ''}</div>
   </div>` : ''}
 
   <h2>1. Finansal (Likit) Varlıklar & Mülk Ayrımı</h2>
@@ -2146,8 +2160,26 @@ function buildPrintableReportBody() {
     ${state.deposits.filter(d => d.status !== 'closed').map(dep => { const m = depositMetrics(dep); return `<tr><td>${esc(dep.bankName)}</td><td>${fmtDateShort(m.maturityDate)} (%${m.annualRate.toLocaleString('tr-TR')})</td><td class="r">${fm(m.principal)}</td><td class="r g">+${fm(m.netInterest)}</td><td class="r"><strong>${fm(m.maturityTotal)}</strong></td></tr>`; }).join('')}
     </table></div>` : ''}
 
+  ${state.goldItems.length ? `
+    <h2>Altın & Bilezik Portföyü (${fmtGrams(goldSum.totalGrams)} brüt • ${fmtGrams(goldSum.pureGrams)} has)</h2>
+    <div class="pr-tbl-wrap"><table><tr><th>Açıklama</th><th>Tür</th><th class="r">Miktar</th><th class="r">Güncel Değer</th></tr>
+    ${state.goldItems.map(it => {
+      const t = goldTypeById(it.typeId);
+      const qTxt = t.unit === 'gr' ? (fmtGrams(goldItemTotalGrams(it)) + (Number(it.count || 1) > 1 ? ` (${it.count} ad.)` : '')) : (it.count + ' adet (' + fmtGrams(goldItemTotalGrams(it)) + ')');
+      return `<tr><td>${esc(it.title || t.label)}</td><td>${esc(t.shortLabel)}</td><td class="r">${qTxt}</td><td class="r"><strong>${fm(goldItemCurrentValue(it))}</strong></td></tr>`;
+    }).join('')}
+    <tr><td colspan="3"><strong>Altın Toplamı</strong></td><td class="r"><strong>${fm(goldSum.totalValue)}</strong></td></tr>
+    </table></div>` : ''}
+
+  ${state.fxItems.length ? `
+    <h2>Döviz Portföyü</h2>
+    <div class="pr-tbl-wrap"><table><tr><th>Döviz</th><th>Açıklama</th><th class="r">Miktar</th><th class="r">Kur</th><th class="r">Güncel Değer</th></tr>
+    ${state.fxItems.map(it => `<tr><td>${esc(it.code)}</td><td>${esc(it.title || it.code)}</td><td class="r">${Number(it.amount).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${esc(it.code)}</td><td class="r">${fm(fxRate(it.code))}</td><td class="r"><strong>${fm(fxItemValue(it))}</strong></td></tr>`).join('')}
+    <tr><td colspan="4"><strong>Döviz Toplamı</strong></td><td class="r"><strong>${fm(fxSum.totalValue)}</strong></td></tr>
+    </table></div>` : ''}
+
   ${state.otherAssets.length ? `
-    <h2>Sabit Varlıklar & Borsa / Fon</h2>
+    <h2>Ev / Araç / Eşya & Borsa / Fon</h2>
     <div class="pr-tbl-wrap"><table><tr><th>Varlık</th><th>Kategori</th><th class="r">Güncel Değer</th></tr>
     ${state.otherAssets.map(it => { const k = OTHER_ASSET_KINDS[it.category] || OTHER_ASSET_KINDS.other; return `<tr><td>${esc(it.title)}</td><td>${esc(k.label)}</td><td class="r"><strong>${fm(otherAssetValue(it))}</strong></td></tr>`; }).join('')}
     </table></div>` : ''}
@@ -2836,7 +2868,15 @@ function computeFinancialHealth() {
       remainingMonthBills += Number(r.amount) || 0;
     }
   }
-  const safeToSpend = snap.cashPos - snap.cardDebt - remainingMonthBills;
+  // Open payable debts due before month end (including overdue)
+  let remainingMonthDebts = 0;
+  for (const d of state.debts) {
+    if (d.isSettled || d.direction !== 'payable' || !d.dueDate) continue;
+    if (d.dueDate <= monthEndISO) {
+      remainingMonthDebts += debtRemaining(d);
+    }
+  }
+  const safeToSpend = snap.cashPos - snap.cardDebt - remainingMonthBills - remainingMonthDebts;
   const dailySafe = safeToSpend / daysLeftInMonth;
 
   // Average monthly income & expense over up to last 3 active months
@@ -2858,7 +2898,7 @@ function computeFinancialHealth() {
   const debtRatio = snap.liquidAssets > 0 ? (snap.totalDebts / snap.liquidAssets) * 100 : (snap.grossAssets > 0 ? (snap.totalDebts / snap.grossAssets) * 100 : 0);
 
   return {
-    daysLeftInMonth, remainingMonthBills, cardDebt: snap.cardDebt, cashPos: snap.cashPos,
+    daysLeftInMonth, remainingMonthBills, remainingMonthDebts, cardDebt: snap.cardDebt, cashPos: snap.cashPos,
     safeToSpend, dailySafe, avgMonthlyInc, avgMonthlyExp, savingsRate,
     liquidWealth, runwayMonths, debtRatio
   };
@@ -2869,6 +2909,7 @@ function renderFinancialHealthCard() {
   const safeColor = h.safeToSpend >= 0 ? '#16a34a' : '#dc2626';
   const runwayColor = h.runwayMonths === null ? 'var(--muted)' : (h.runwayMonths >= 6 ? '#16a34a' : h.runwayMonths >= 3 ? '#d97706' : '#dc2626');
   const saveColor = h.savingsRate === null ? 'var(--muted)' : (h.savingsRate >= 20 ? '#16a34a' : h.savingsRate >= 0 ? '#d97706' : '#dc2626');
+  const runwayTxt = h.runwayMonths === null ? '—' : (h.runwayMonths > 99 ? '99+ ay' : (h.runwayMonths.toFixed(1) + ' ay'));
 
   return `
     <div class="card card-pad col" style="gap:10px;border-color:rgba(15,107,91,0.3);">
@@ -2885,21 +2926,86 @@ function renderFinancialHealthCard() {
           <span class="muted">Günlük Harcanabilir Limit:</span>
           <span class="bold tabular" style="color:${safeColor};">${fmtMoney(h.dailySafe)} / gün</span>
         </div>
-        <div class="xs muted" style="font-size:11px;">Hesap: Pozitif Kasa (${fmtMoney(h.cashPos)}) − Kart Borcu (${fmtMoney(h.cardDebt)}) − Kalan Sabit Ödemeler (${fmtMoney(h.remainingMonthBills)})</div>
+        <div class="xs muted" style="font-size:11px;">Hesap: Pozitif Kasa (${fmtMoney(h.cashPos)}) − Kart (${fmtMoney(h.cardDebt)}) − Planlı (${fmtMoney(h.remainingMonthBills)})${h.remainingMonthDebts > 0 ? ' − Ay İçi Borç (' + fmtMoney(h.remainingMonthDebts) + ')' : ''}</div>
       </div>
       <div class="grid-3" style="text-align:center;">
         <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
           <div class="xs muted" style="font-size:11px;">Acil Güvence</div>
-          <div class="xs extrabold tabular" style="margin-top:2px;color:${runwayColor};">${h.runwayMonths === null ? '—' : (h.runwayMonths.toFixed(1) + ' ay')}</div>
+          <div class="xs extrabold tabular" style="margin-top:2px;color:${runwayColor};">${runwayTxt}</div>
         </div>
         <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
           <div class="xs muted" style="font-size:11px;">Tasarruf Oranı</div>
           <div class="xs extrabold tabular" style="margin-top:2px;color:${saveColor};">${h.savingsRate === null ? '—' : ('%' + h.savingsRate.toFixed(0))}</div>
         </div>
         <div style="background:var(--soft);border-radius:12px;padding:8px 4px;">
-          <div class="xs muted" style="font-size:11px;">Borç / Varlık</div>
-          <div class="xs extrabold tabular" style="margin-top:2px;color:${h.debtRatio > 40 ? '#dc2626' : '#0f6b5b'};">%${h.debtRatio.toFixed(0)}</div>
+          <div class="xs muted" style="font-size:11px;">Borç / Likit</div>
+          <div class="xs extrabold tabular" style="margin-top:2px;color:${h.debtRatio > 40 ? '#dc2626' : '#0f6b5b'};">%${h.debtRatio.toFixed(1)}</div>
         </div>
+      </div>
+    </div>`;
+}
+
+function computePassiveIncomeSummary() {
+  let monthlyDepositNet = 0, annualDepositNet = 0, activeDepCount = 0;
+  for (const dep of (state.deposits || [])) {
+    if (dep.status === 'closed') continue;
+    const m = depositMetrics(dep);
+    if (m.termDays > 0 && m.netInterest > 0) {
+      monthlyDepositNet += m.netInterest * (30.4375 / m.termDays);
+      annualDepositNet += m.netInterest * (365 / m.termDays);
+      activeDepCount++;
+    }
+  }
+  const rSum = rentalSummary();
+  const monthlyRental = rSum.monthlyTotal || 0;
+  const annualRental = monthlyRental * 12;
+  const monthlyPassive = monthlyDepositNet + monthlyRental;
+  const annualPassive = annualDepositNet + annualRental;
+
+  let annualFixedOut = 0;
+  for (const r of (state.recurring || [])) {
+    if (!r.active || r.type !== 'expense') continue;
+    const mult = r.frequency === 'weekly' ? 52 : r.frequency === 'yearly' ? 1 : 12;
+    annualFixedOut += (Number(r.amount) || 0) * mult;
+  }
+  const monthlyFixedOut = annualFixedOut / 12;
+  const monthlySurplus = monthlyPassive - monthlyFixedOut;
+  const coveragePct = monthlyFixedOut > 0 ? (monthlyPassive / monthlyFixedOut) * 100 : null;
+  return {
+    activeDepCount, rentalCount: rSum.count,
+    monthlyDepositNet, annualDepositNet,
+    monthlyRental, annualRental,
+    monthlyPassive, annualPassive,
+    monthlyFixedOut, annualFixedOut,
+    monthlySurplus, coveragePct
+  };
+}
+
+function renderPassiveIncomeCard() {
+  const p = computePassiveIncomeSummary();
+  if (p.monthlyPassive <= 0 && p.monthlyFixedOut <= 0) return '';
+  const surColor = p.monthlySurplus >= 0 ? '#16a34a' : '#dc2626';
+  return `
+    <div class="card card-pad col" style="gap:9px;border-color:rgba(67,56,202,0.3);">
+      <div class="row-between">
+        <h2 class="sec-title">💰 Tahmini Pasif Gelir (Mevduat + Kira)</h2>
+        ${p.coveragePct !== null ? `<span class="badge-pill" style="background:${p.coveragePct >= 100 ? 'rgba(22,163,74,0.16)' : 'rgba(217,119,6,0.16)'};color:${p.coveragePct >= 100 ? '#16a34a' : '#b45309'};">Karşılama %${Math.round(p.coveragePct)}</span>` : ''}
+      </div>
+      <div class="grid-2" style="text-align:center;">
+        <div style="background:var(--soft);border-radius:12px;padding:9px 6px;">
+          <div class="xs muted">Aylık Pasif Gelir</div>
+          <div class="extrabold green tabular" style="font-size:15px;margin-top:2px;">+${fmtMoney(p.monthlyPassive)}</div>
+        </div>
+        <div style="background:var(--soft);border-radius:12px;padding:9px 6px;">
+          <div class="xs muted">Yıllık Projeksiyon</div>
+          <div class="extrabold indigo tabular" style="font-size:15px;margin-top:2px;">+${fmtMoney(p.annualPassive)}</div>
+        </div>
+      </div>
+      <div class="calc-preview" style="gap:5px;">
+        ${p.monthlyDepositNet > 0 ? `<div class="row-between xs"><span class="muted">🏦 Mevduat Net Faiz (${p.activeDepCount} aktif / ay ort.):</span><span class="bold green tabular">+${fmtMoney(p.monthlyDepositNet)}</span></div>` : ''}
+        ${p.monthlyRental > 0 ? `<div class="row-between xs"><span class="muted">🏠 Aylık Kira Geliri (${p.rentalCount} mülk):</span><span class="bold green tabular">+${fmtMoney(p.monthlyRental)}</span></div>` : ''}
+        ${p.monthlyFixedOut > 0 ? `<div class="row-between xs"><span class="muted">− Aylık Planlı Ödeme / Taksit (ort.):</span><span class="bold red tabular">−${fmtMoney(p.monthlyFixedOut)}</span></div>` : ''}
+        ${p.monthlyFixedOut > 0 ? `<div class="row-between xs" style="border-top:1px solid var(--card-bd);padding-top:5px;"><span class="bold">Aylık Pasif Gelir Dengesi:</span><span class="extrabold tabular" style="color:${surColor};">${fmtMoney(p.monthlySurplus, { showPlus: true })}</span></div>` : ''}
       </div>
     </div>`;
 }
