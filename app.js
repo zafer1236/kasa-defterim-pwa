@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.8';
+const APP_VERSION = 'v5.9';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -130,6 +130,7 @@ function normalizeState(p) {
       lastBackupAt: (p.settings && p.settings.lastBackupAt) || null,
       backupIntervalDays: [7, 15, 30].includes(Number(p.settings && p.settings.backupIntervalDays)) ? Number(p.settings.backupIntervalDays) : 30,
       backupEmail: String((p.settings && p.settings.backupEmail) || '').trim(),
+      readAlerts: (p.settings && p.settings.readAlerts && typeof p.settings.readAlerts === 'object' && !Array.isArray(p.settings.readAlerts)) ? Object.assign({}, p.settings.readAlerts) : {},
       defaultRemindDays: defRemind,
       priceMode: (p.settings && p.settings.priceMode === 'sell') ? 'sell' : 'buy'
     }
@@ -695,10 +696,12 @@ function upcomingCreditCards() {
   const list = [];
   for (const a of state.accounts) {
     if (a.type !== 'credit_card' || !a.dueDay) continue;
+    const bal = accountBalance(a.id);
+    if (bal >= -0.01) continue; // Borcu 0 TL olan kartlar için boş bildirim üretme
     const nextDue = nextDayOfMonthISO(a.dueDay);
     const diff = daysUntil(nextDue);
     if (diff !== null && diff <= 5) {
-      list.push({ account: a, dueDate: nextDue, days: diff, balance: accountBalance(a.id) });
+      list.push({ account: a, dueDate: nextDue, days: diff, balance: bal });
     }
   }
   return list.sort((a, b) => a.days - b.days);
@@ -757,7 +760,7 @@ function fxPortfolioSummary() {
   return { totalValue, totalCost, profit, profitPct, byCode };
 }
 
-// ---- Notifications, App Badge & iOS .ics Background Alarms ----
+// ---- Notifications, Read/Unread Center, App Badge & iOS .ics Background Alarms ----
 function collectUrgentAlerts() {
   const alerts = [];
   const today = todayISO();
@@ -774,6 +777,7 @@ function collectUrgentAlerts() {
       const win = maxWin(dep.remindDays, [3, 0]);
       if (m.daysLeft !== null && m.daysLeft <= win) {
         alerts.push({
+          key: `deposit:${dep.id}:${m.maturityDate}`,
           type: 'deposit', id: dep.id,
           title: `🏦 Vade Sonu: ${dep.bankName}`,
           sub: `Ana: ${fmtMoney(m.principal)} + Net Faiz: ${fmtMoney(m.netInterest, { showPlus: true })}`,
@@ -792,6 +796,7 @@ function collectUrgentAlerts() {
       const win = maxWin(r.remindDays, [3, 0]);
       if (diff !== null && diff <= win) {
         alerts.push({
+          key: `rental:${r.id}:${due}`,
           type: 'rental', id: r.id,
           title: `🏠 Kira Geliri: ${r.propertyName}`,
           sub: r.tenantName ? ('Kiracı: ' + r.tenantName) : ('Her ayın ' + r.dueDay + '\'i'),
@@ -809,6 +814,7 @@ function collectUrgentAlerts() {
     if (r.nextDueDate <= today || (diff !== null && diff <= win)) {
       const k = (typeof RECURRING_KINDS !== 'undefined' && RECURRING_KINDS[r.kind || 'bill']) || { icon: '📅', label: 'Ödeme' };
       alerts.push({
+        key: `recurring:${r.id}:${r.nextDueDate}`,
         type: 'recurring', id: r.id,
         title: `${k.icon} ${r.title}`,
         sub: k.label,
@@ -824,6 +830,7 @@ function collectUrgentAlerts() {
     const win = Math.max(3, maxWin(d.remindDays, [3, 0]));
     if (diff !== null && diff <= win) {
       alerts.push({
+        key: `debt:${d.id}:${d.dueDate}`,
         type: 'debt', id: d.id,
         title: (d.direction === 'payable' ? 'Borç Vadesi: ' : 'Alacak Vadesi: ') + d.personName,
         sub: d.note || '',
@@ -832,9 +839,10 @@ function collectUrgentAlerts() {
     }
   }
 
-  // 5. Kredi Kartları
+  // 5. Kredi Kartları (sadece borcu olan kartlar)
   for (const c of upcomingCreditCards()) {
     alerts.push({
+      key: `card:${c.account.id}:${c.dueDate}`,
       type: 'card', id: c.account.id,
       title: '💳 Kart Son Ödeme: ' + c.account.name,
       sub: 'Son ödeme tarihi',
@@ -846,6 +854,7 @@ function collectUrgentAlerts() {
   if (typeof evaluatePriceAlerts === 'function') {
     for (const h of evaluatePriceAlerts()) {
       alerts.push({
+        key: `price:${h.alert.id}:${today}`,
         type: 'price', id: h.alert.id,
         title: `🎯 ${getAlertAssetLabel(h.alert)} Hedef Tuttu!`,
         sub: `Güncel: ${fmtMoney(h.current, { forceShow: true })} (${h.alert.condition === 'lte' ? '≤' : '≥'} ${fmtMoney(h.alert.targetPrice, { forceShow: true })})`,
@@ -854,29 +863,185 @@ function collectUrgentAlerts() {
     }
   }
 
+  // 7. Aşılan Aylık Bütçe Limitleri
+  const ym = monthPrefix(new Date());
+  for (const b of budgetStatuses(new Date())) {
+    if (!b.isExceeded) continue;
+    alerts.push({
+      key: `budget:${b.budget.id}:${ym}`,
+      type: 'budget', id: b.budget.id,
+      title: `⚠️ Bütçe Aşıldı: ${b.label}`,
+      sub: `Harcanan: ${fmtMoney(b.spent)} / Limit: ${fmtMoney(b.limit)}`,
+      amount: b.spent, dueDate: today, days: 0
+    });
+  }
+
   return alerts.sort((a, b) => (a.days ?? 99) - (b.days ?? 99));
 }
 
-function updateAppBadgeAndNotify() {
-  const alerts = collectUrgentAlerts();
-  const exceededBuds = budgetStatuses(new Date()).filter(b => b.isExceeded).length;
-  const count = alerts.length + exceededBuds;
+function pruneOldReadAlerts() {
+  if (!state.settings.readAlerts || typeof state.settings.readAlerts !== 'object') {
+    state.settings.readAlerts = {};
+    return;
+  }
+  const ra = state.settings.readAlerts;
+  for (const k of Object.keys(ra)) {
+    const age = daysUntil(ra[k]);
+    if (age !== null && age < -45) delete ra[k];
+  }
+}
+
+function collectAllNotifications() {
+  const ra = (state.settings && state.settings.readAlerts) || {};
+  const all = collectUrgentAlerts().map(al => Object.assign({}, al, { isRead: !!ra[al.key] }));
+  return {
+    all,
+    unread: all.filter(a => !a.isRead),
+    read: all.filter(a => a.isRead)
+  };
+}
+
+function syncTopNotifBadge(unreadCount) {
+  const el = document.getElementById('notif-badge');
+  if (!el) return;
+  if (unreadCount > 0) {
+    el.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    el.style.display = 'inline-flex';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+function syncIosAppBadge(unreadCount) {
+  syncTopNotifBadge(unreadCount);
   try {
     if ('setAppBadge' in navigator) {
-      if (count > 0) navigator.setAppBadge(count).catch(() => {});
+      if (unreadCount > 0) navigator.setAppBadge(unreadCount).catch(() => {});
       else navigator.clearAppBadge().catch(() => {});
     }
   } catch (e) {}
+}
+
+function navigateToAlertTarget(type) {
+  if (type === 'deposit') { ui.assetsSubTab = 'deposits'; switchTab('assets'); }
+  else if (type === 'rental') { ui.planSubTab = 'rentals'; switchTab('plan'); }
+  else if (type === 'recurring') { ui.planSubTab = 'payments'; switchTab('plan'); }
+  else if (type === 'price') { ui.planSubTab = 'alerts'; switchTab('plan'); }
+  else if (type === 'debt') { switchTab('debts'); }
+  else if (type === 'budget') { switchTab('reports'); }
+  else { switchTab('settings'); }
+}
+
+function markAlertRead(key, reopenModal) {
+  if (!key) return;
+  state.settings.readAlerts = state.settings.readAlerts || {};
+  state.settings.readAlerts[key] = todayISO();
+  pruneOldReadAlerts();
+  saveState();
+  const n = collectAllNotifications();
+  syncIosAppBadge(n.unread.length);
+  render();
+  if (reopenModal) openNotificationsModal();
+}
+
+function markAlertUnread(key) {
+  if (!key || !state.settings.readAlerts) return;
+  delete state.settings.readAlerts[key];
+  saveState();
+  const n = collectAllNotifications();
+  syncIosAppBadge(n.unread.length);
+  render();
+  openNotificationsModal();
+}
+
+function markAllAlertsRead(reopenModal) {
+  const n = collectAllNotifications();
+  state.settings.readAlerts = state.settings.readAlerts || {};
+  const today = todayISO();
+  for (const al of n.all) state.settings.readAlerts[al.key] = today;
+  pruneOldReadAlerts();
+  saveState();
+  syncIosAppBadge(0);
+  render();
+  if (reopenModal) openNotificationsModal();
+  toast('Tüm bildirimler okundu işaretlendi.');
+}
+
+function openAlertAndRead(key, type) {
+  if (key) {
+    state.settings.readAlerts = state.settings.readAlerts || {};
+    state.settings.readAlerts[key] = todayISO();
+    pruneOldReadAlerts();
+    saveState();
+  }
+  closeModal();
+  navigateToAlertTarget(type);
+  const n = collectAllNotifications();
+  syncIosAppBadge(n.unread.length);
+}
+
+function openNotificationsModal() {
+  const { unread, read } = collectAllNotifications();
+  const renderRow = (al, isRead) => {
+    const dayTxt = al.type === 'price' ? 'Hedef!' : al.type === 'budget' ? 'Limit!' : (al.days < 0 ? (Math.abs(al.days) + 'g geçti') : al.days === 0 ? 'Bugün!' : (al.days + 'g kaldı'));
+    const safeKey = esc(al.key).replace(/'/g, '&#39;');
+    return `
+      <div class="card card-pad row-between" style="gap:8px;${isRead ? 'opacity:.62;' : 'border-color:rgba(217,119,6,0.36);'}">
+        <button type="button" class="grow" style="text-align:left;" onclick="openAlertAndRead('${safeKey}','${al.type}')">
+          <div class="bold xs truncate">${esc(al.title)}</div>
+          ${al.sub ? `<div class="muted truncate" style="font-size:11px;margin-top:2px;">${esc(al.sub)}</div>` : ''}
+          <div class="row" style="gap:6px;margin-top:4px;">
+            <span class="xs extrabold tabular">${fmtMoney(al.amount)}</span>
+            <span class="badge-pill" style="background:${al.days <= 0 ? 'rgba(220,38,38,0.14)' : 'rgba(217,119,6,0.16)'};color:${al.days <= 0 ? '#dc2626' : '#b45309'};">${dayTxt}</span>
+          </div>
+        </button>
+        ${!isRead
+          ? `<button type="button" class="chip" style="padding:5px 8px;font-size:11px;color:#16a34a;border-color:rgba(22,163,74,0.35);" onclick="markAlertRead('${safeKey}',true)" title="Okundu işaretle">✓ Okundu</button>`
+          : `<button type="button" class="chip" style="padding:4px 7px;font-size:11px;" onclick="markAlertUnread('${safeKey}')" title="Okunmadı yap">Geri Al</button>`}
+      </div>`;
+  };
+
+  showModal(`
+    <div class="col" style="gap:12px;">
+      <div class="row-between">
+        <h3 style="margin:0;font-size:16px;font-weight:800;">🔔 Bildirimler ${unread.length ? `<span class="badge-pill" style="background:rgba(220,38,38,0.15);color:#dc2626;">${unread.length} yeni</span>` : ''}</h3>
+        <button type="button" class="btn-muted" onclick="closeModal()">Kapat</button>
+      </div>
+
+      ${unread.length ? `
+        <div class="row-between">
+          <span class="xs bold muted">OKUNMAMIŞ BİLDİRİMLER (${unread.length})</span>
+          <button type="button" class="btn-link" onclick="markAllAlertsRead(true)">✓ Tümünü Okundu İşaretle</button>
+        </div>
+        <div class="col" style="gap:7px;">${unread.map(al => renderRow(al, false)).join('')}</div>` : `
+        <div class="card empty" style="padding:18px 14px;">
+          <div class="bold green">✓ Okunmamış bildiriminiz yok</div>
+          <div class="xs muted" style="margin-top:4px;">Ana ekrandaki kırmızı bildirim sayısı sıfırlandı. Yeni bir vade veya alarm yaklaştığında burada görünür.</div>
+        </div>`}
+
+      ${read.length ? `
+        <div class="col" style="gap:7px;margin-top:4px;">
+          <span class="xs bold muted">OKUNANLAR (${read.length})</span>
+          ${read.map(al => renderRow(al, true)).join('')}
+        </div>` : ''}
+
+      <button type="button" class="chip full" style="justify-content:center;padding:9px;" onclick="exportAllRemindersToCalendar()">📅 Tüm Hatırlatmaları iPhone Takvime Aktar (.ics)</button>
+    </div>`);
+}
+
+function updateAppBadgeAndNotify() {
+  pruneOldReadAlerts();
+  const { unread } = collectAllNotifications();
+  const count = unread.length;
+  syncIosAppBadge(count);
 
   if (state.settings.notificationsEnabled && count > 0 && 'Notification' in window && Notification.permission === 'granted') {
     const today = todayISO();
     if (state.settings.lastNotifiedDay !== today) {
       state.settings.lastNotifiedDay = today;
       saveState();
-      const first = alerts[0];
-      const body = first
-        ? `${first.title} (${fmtMoney(first.amount, { forceShow: true })})${count > 1 ? ' ve +' + (count - 1) + ' hatırlatma daha' : ''}`
-        : `${exceededBuds} bütçe limitiniz aşıldı.`;
+      const first = unread[0];
+      const body = `${first.title} (${fmtMoney(first.amount, { forceShow: true })})${count > 1 ? ' ve +' + (count - 1) + ' bildirim daha' : ''}`;
       try {
         new Notification('Kasa Defterim Hatırlatma', { body, icon: './icon-192.png' });
       } catch (e) {
@@ -1124,7 +1289,8 @@ function renderHome() {
   const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0 || depSum.count > 0 || otherSum.count > 0;
   const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
   const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
-  const allAlerts = collectUrgentAlerts();
+  const notifData = collectAllNotifications();
+  const allAlerts = notifData.unread;
   const alertBuds = budgetStatuses(now).filter(b => b.isExceeded || b.isWarning);
   const activeAlertsCount = state.priceAlerts.filter(a => a.active).length;
   const cf30 = typeof compute30DayCashflow === 'function' ? compute30DayCashflow() : null;
@@ -1178,31 +1344,33 @@ function renderHome() {
         </div>
       </button>` : ''}
 
-    <!-- Unified Upcoming Reminders & Alerts Banner -->
+    <!-- Unified Unread Notifications Banner -->
     ${allAlerts.length ? `
       <div class="alert-box alert-amber col" style="gap:8px;">
         <div class="row-between">
-          <span class="xs extrabold amber">🔔 Yaklaşan Vadeler & Alarmlar (${allAlerts.length})</span>
-          <button class="chip" style="padding:3px 8px;font-size:11px;" onclick="exportAllRemindersToCalendar()">iPhone'a Aktar (.ics)</button>
+          <button type="button" class="xs extrabold amber" onclick="openNotificationsModal()">🔔 Okunmamış Bildirimler (${allAlerts.length}) ›</button>
+          <div class="row" style="gap:5px;">
+            <button type="button" class="chip" style="padding:3px 7px;font-size:11px;color:#16a34a;" onclick="markAllAlertsRead(false)">✓ Tümünü Oku</button>
+            <button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="exportAllRemindersToCalendar()">.ics</button>
+          </div>
         </div>
         ${allAlerts.slice(0, 4).map(al => {
-          const dayTxt = al.type === 'price' ? 'Hedef!' : (al.days < 0 ? (Math.abs(al.days) + 'g geçti') : al.days === 0 ? 'Bugün!' : (al.days + 'g kaldı'));
-          const onClick = al.type === 'deposit' ? "ui.assetsSubTab='deposits';switchTab('assets')"
-            : al.type === 'rental' ? "ui.planSubTab='rentals';switchTab('plan')"
-            : al.type === 'recurring' ? "ui.planSubTab='payments';switchTab('plan')"
-            : al.type === 'price' ? "ui.planSubTab='alerts';switchTab('plan')"
-            : al.type === 'debt' ? "switchTab('debts')" : "switchTab('settings')";
+          const dayTxt = al.type === 'price' ? 'Hedef!' : al.type === 'budget' ? 'Limit!' : (al.days < 0 ? (Math.abs(al.days) + 'g geçti') : al.days === 0 ? 'Bugün!' : (al.days + 'g kaldı'));
+          const safeKey = esc(al.key).replace(/'/g, '&#39;');
           return `
-            <button class="row-between xs" style="width:100%;text-align:left;padding:5px 0;border-top:1px solid rgba(217,119,6,0.18);" onclick="${onClick}">
-              <div class="grow">
-                <div class="bold truncate">${esc(al.title)}</div>
-                ${al.sub ? `<div class="muted truncate" style="font-size:11px;">${esc(al.sub)}</div>` : ''}
-              </div>
-              <div style="text-align:right;flex-shrink:0;">
-                <div class="extrabold tabular">${fmtMoney(al.amount)}</div>
-                <div class="${al.days <= 0 ? 'red' : 'amber'} bold" style="font-size:11px;">${dayTxt}</div>
-              </div>
-            </button>`;
+            <div class="row-between xs" style="width:100%;padding:5px 0;border-top:1px solid rgba(217,119,6,0.18);gap:6px;">
+              <button type="button" class="row-between grow" style="text-align:left;gap:8px;min-width:0;" onclick="openAlertAndRead('${safeKey}','${al.type}')">
+                <div class="grow" style="min-width:0;">
+                  <div class="bold truncate">${esc(al.title)}</div>
+                  ${al.sub ? `<div class="muted truncate" style="font-size:11px;">${esc(al.sub)}</div>` : ''}
+                </div>
+                <div style="text-align:right;flex-shrink:0;">
+                  <div class="extrabold tabular">${fmtMoney(al.amount)}</div>
+                  <div class="${al.days <= 0 ? 'red' : 'amber'} bold" style="font-size:11px;">${dayTxt}</div>
+                </div>
+              </button>
+              <button type="button" class="chip" style="padding:4px 7px;font-size:11px;color:#16a34a;flex-shrink:0;" onclick="markAlertRead('${safeKey}',false)" title="Okundu işaretle">✓</button>
+            </div>`;
         }).join('')}
       </div>` : ''}
 
