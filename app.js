@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v6.2';
+const APP_VERSION = 'v6.3';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -39,14 +39,20 @@ const GOLD_TYPES = [
   { id: 'ceyrek', label: 'Çeyrek Altın', shortLabel: 'Çeyrek', unit: 'adet', gramsPerUnit: 1.754, purity: 0.916, ratioFrom24: 1.63 },
   { id: 'yarim', label: 'Yarım Altın', shortLabel: 'Yarım', unit: 'adet', gramsPerUnit: 3.508, purity: 0.916, ratioFrom24: 3.26 },
   { id: 'tam', label: 'Tam Altın (Ziynet)', shortLabel: 'Tam', unit: 'adet', gramsPerUnit: 7.016, purity: 0.916, ratioFrom24: 6.52 },
-  { id: 'ata', label: 'Ata / Cumhuriyet Altını', shortLabel: 'Ata', unit: 'adet', gramsPerUnit: 7.216, purity: 0.916, ratioFrom24: 6.72 },
+  { id: 'ata', label: 'Ata / Cumhuriyet Altını', shortLabel: 'Ata / Cumh.', unit: 'adet', gramsPerUnit: 7.216, purity: 0.916, ratioFrom24: 6.72 },
+  { id: 'gremse', label: "Gremse Altın (2,5'luk / 10 Çeyrek)", shortLabel: 'Gremse', unit: 'adet', gramsPerUnit: 17.54, purity: 0.916, ratioFrom24: 16.22 },
+  { id: 'besli', label: "Beşli Altın (5'li Ziynet)", shortLabel: 'Beşli', unit: 'adet', gramsPerUnit: 35.08, purity: 0.916, ratioFrom24: 32.51 },
+  { id: 'ataBesli', label: "Ata Beşli (5'li Cumhuriyet)", shortLabel: 'Ata Beşli', unit: 'adet', gramsPerUnit: 36.08, purity: 0.916, ratioFrom24: 33.60 },
+  { id: 'resat', label: 'Reşat Altın', shortLabel: 'Reşat', unit: 'adet', gramsPerUnit: 7.20, purity: 0.916, ratioFrom24: 6.72 },
+  { id: 'hamit', label: 'Hamit Altın', shortLabel: 'Hamit', unit: 'adet', gramsPerUnit: 7.20, purity: 0.916, ratioFrom24: 6.72 },
+  { id: 'hasAltin', label: 'Has Altın (999,9 Saf / Külçe)', shortLabel: 'Has Altın', unit: 'gr', gramsPerUnit: 1.0, purity: 0.9999, ratioFrom24: 0.995 },
   { id: 'ayar18', label: '18 Ayar Takı / Altın', shortLabel: '18A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.750, ratioFrom24: 0.750 },
   { id: 'ayar14', label: '14 Ayar Takı / Altın', shortLabel: '14A Takı', unit: 'gr', gramsPerUnit: 1.0, purity: 0.585, ratioFrom24: 0.585 },
   { id: 'gumus', label: 'Gümüş (Gram)', shortLabel: 'Gümüş', unit: 'gr', gramsPerUnit: 1.0, purity: 0, ratioFrom24: 0 }
 ];
 
 const DEFAULT_GOLD_PRICES = {
-  gram24: 0, bilezik22: 0, ceyrek: 0, yarim: 0, tam: 0, ata: 0, ayar18: 0, ayar14: 0, gumus: 0, updatedAt: null, source: ''
+  gram24: 0, bilezik22: 0, ceyrek: 0, yarim: 0, tam: 0, ata: 0, gremse: 0, besli: 0, ataBesli: 0, resat: 0, hamit: 0, hasAltin: 0, ayar18: 0, ayar14: 0, gumus: 0, updatedAt: null, source: ''
 };
 
 const FX_CURRENCIES = [
@@ -1775,7 +1781,7 @@ function renderGoldSection() {
           </div>
         </div>` : ''}
       <div class="grid-2">
-        ${GOLD_TYPES.slice(0, 6).map(t => {
+        ${GOLD_TYPES.slice(0, 8).map(t => {
           const p = goldUnitPrice(t.id);
           return `<button onclick="openGoldPricesModal()" style="text-align:left;background:var(--soft);border-radius:13px;padding:9px 11px;"><div class="xs muted truncate">${t.shortLabel}</div><div class="bold tabular" style="margin-top:2px;">${p > 0 ? fmtMoney(p, { forceShow: true }) : '—'}</div></button>`;
         }).join('')}
@@ -3537,13 +3543,21 @@ async function fetchLiveGoldAndFx() {
             yarim: 'yarim-altin',
             tam: 'tam-altin',
             ata: 'ata-altin',
+            gremse: 'gremse-altin',
+            besli: 'besli-altin',
+            resat: 'resat-altin',
+            hamit: 'hamit-altin',
+            hasAltin: 'gram-has-altin',
             ayar18: '18-ayar-altin',
             ayar14: '14-ayar-altin',
             gumus: 'gumus'
           };
+          const ataLive = readTrPrice(d, 'ata-altin') || readTrPrice(d, 'cumhuriyet-altini');
           for (const t of GOLD_TYPES) {
-            let p = readTrPrice(d, mapGold[t.id]);
-            if (!p && t.id === 'ata') p = readTrPrice(d, 'cumhuriyet-altini');
+            let p = mapGold[t.id] ? readTrPrice(d, mapGold[t.id]) : 0;
+            if (!p && t.id === 'ata') p = ataLive;
+            if (!p && t.id === 'gremse') p = readTrPrice(d, 'ikibucuk-altin');
+            if (!p && t.id === 'ataBesli' && ataLive > 0) p = Number((ataLive * 5).toFixed(2));
             if (!p && t.ratioFrom24 > 0) p = Number((gram24 * t.ratioFrom24).toFixed(2));
             if (p > 0) state.goldPrices[t.id] = p;
           }
