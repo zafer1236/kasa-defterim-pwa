@@ -303,3 +303,53 @@ html.theme-dark .indigo { color: #818cf8; }
 .cal-dots { display: flex; gap: 3px; min-height: 5px; }
 .cal-dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; }
 .cal-cell.selected .cal-dot { box-shadow: 0 0 0 1px rgba(255,255,255,0.85); }
+
+.print-overlay {
+  position: fixed; inset: 0; z-index: 80; display: none; flex-direction: column;
+  background: #ffffff; color: #111827; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.print-overlay.open { display: flex; }
+.print-toolbar {
+  position: sticky; top: 0; z-index: 5; background: #ffffff; border-bottom: 1px solid #e5eae8;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.print-back-btn {
+  background: #eef2f0; color: #111827; font-weight: 800; font-size: 13px;
+  padding: 8px 12px; border-radius: 11px; display: inline-flex; align-items: center; gap: 5px;
+}
+.print-body {
+  width: 100%; max-width: 760px; margin: 0 auto;
+  padding: 16px 14px calc(32px + env(safe-area-inset-bottom, 0px));
+  font-size: 13px; line-height: 1.45; color: #111827;
+}
+.print-body h1 { margin: 0 0 4px; font-size: 20px; color: #0f6b5b; }
+.print-body h2 { margin: 18px 0 8px; font-size: 14px; border-bottom: 2px solid #e5eae8; padding-bottom: 4px; color: #0f6b5b; }
+.print-body .pr-sub { color: #6b7280; font-size: 12px; margin-bottom: 14px; }
+.print-body .pr-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+@media (max-width: 440px) { .print-body .pr-grid { grid-template-columns: 1fr; } }
+.print-body .pr-box { border: 1px solid #d1d5db; border-radius: 11px; padding: 9px 11px; background: #fafafa; }
+.print-body .pr-lbl { font-size: 11px; color: #6b7280; }
+.print-body .pr-val { font-size: 16px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.print-body .pr-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.print-body table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+.print-body th, .print-body td { border-bottom: 1px solid #e5e7eb; padding: 7px 6px; text-align: left; }
+.print-body th { background: #f3f4f6; font-size: 11.5px; white-space: nowrap; }
+.print-body .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.print-body .g { color: #16a34a; }
+.print-body .red { color: #dc2626; }
+
+@media print {
+  body.printing-report .shell,
+  body.printing-report #modal-root,
+  body.printing-report #pin-overlay,
+  body.printing-report #toast,
+  .print-toolbar { display: none !important; }
+  body.printing-report .print-overlay {
+    position: static !important; inset: auto !important; display: block !important;
+    overflow: visible !important; height: auto !important; background: #fff !important;
+  }
+  .print-body { max-width: 100% !important; padding: 0 !important; }
+  .print-body .pr-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  .print-body .pr-val { font-size: 14px !important; }
+}

@@ -2050,40 +2050,28 @@ function openDepositCompareModal() {
 // ============================================================================
 // 14. AYLIK ÖZET PDF / YAZDIRILABİLİR FİNANS RAPORU
 // ============================================================================
-function buildPrintableReportHtml() {
+function buildPrintableReportBody() {
   const now = new Date();
   const tot = monthlyTotals(ui.reportMonth || now);
   const snap = computeRealNetWorthSnapshot();
-  const { cashPos, cardDebt, depPrincipal, goldVal, fxVal, otherVal, openPay, openRec, grossAssets, totalDebts, realNetWorth } = snap;
+  const { cashPos, depPrincipal, goldVal, fxVal, otherVal, openRec, grossAssets, totalDebts, realNetWorth } = snap;
   const cf = compute30DayCashflow();
   const nwHist = (state.netWorthHistory || []).slice(-6);
   const goals = state.goals || [];
   const fm = v => fmtMoney(v, { forceShow: true });
 
-  return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Kasa Defterim — Finansal Özet (${todayISO()})</title>
-  <style>
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#111827;max-width:760px;margin:24px auto;padding:0 16px;font-size:13px;line-height:1.45;}
-    h1{margin:0 0 4px;font-size:22px;color:#0f6b5b;} h2{margin:20px 0 8px;font-size:15px;border-bottom:2px solid #e5eae8;padding-bottom:4px;color:#0f6b5b;}
-    .sub{color:#6b7280;margin-bottom:16px;} .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0;}
-    .box{border:1px solid #d1d5db;border-radius:10px;padding:10px;} .lbl{font-size:11px;color:#6b7280;} .val{font-size:16px;font-weight:800;margin-top:2px;}
-    table{width:100%;border-collapse:collapse;margin-top:6px;} th,td{border-bottom:1px solid #e5e7eb;padding:7px 6px;text-align:left;} th{background:#f3f4f6;font-size:12px;}
-    .r{text-align:right;font-variant-numeric:tabular-nums;} .g{color:#16a34a;} .red{color:#dc2626;}
-    .print-btn{background:#0f6b5b;color:#fff;border:none;padding:9px 16px;border-radius:10px;font-weight:700;cursor:pointer;margin-bottom:14px;}
-    @media print{.print-btn{display:none;} body{margin:0;}}
-  </style></head><body>
-  <button class="print-btn" onclick="window.print()">🖨️ PDF Olarak Kaydet / Yazdır</button>
+  return `
   <h1>Kasa Defterim — Kişisel Finans Raporu</h1>
-  <div class="sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
+  <div class="pr-sub">Rapor Tarihi: ${fmtDateShort(todayISO())} • Dönem: ${fmtMonthYear(ui.reportMonth || now)}</div>
 
-  <div class="grid">
-    <div class="box"><div class="lbl">Brüt Varlıklar</div><div class="val">${fm(grossAssets)}</div></div>
-    <div class="box"><div class="lbl">Toplam Borçlar</div><div class="val red">${fm(totalDebts)}</div></div>
-    <div class="box"><div class="lbl">Gerçek Net Servet</div><div class="val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
+  <div class="pr-grid">
+    <div class="pr-box"><div class="pr-lbl">Brüt Varlıklar</div><div class="pr-val">${fm(grossAssets)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Toplam Borçlar</div><div class="pr-val red">${fm(totalDebts)}</div></div>
+    <div class="pr-box"><div class="pr-lbl">Gerçek Net Servet</div><div class="pr-val ${realNetWorth >= 0 ? 'g' : 'red'}">${fm(realNetWorth)}</div></div>
   </div>
 
   <h2>1. Servet Dağılımı</h2>
-  <table><tr><th>Kalem</th><th class="r">Tutar</th></tr>
+  <div class="pr-tbl-wrap"><table><tr><th>Kalem</th><th class="r">Tutar</th></tr>
     <tr><td>Kasa & Banka Hesapları</td><td class="r">${fm(cashPos)}</td></tr>
     <tr><td>Vadeli Mevduat (Ana Para)</td><td class="r">${fm(depPrincipal)}</td></tr>
     <tr><td>Altın & Bilezik Portföyü</td><td class="r">${fm(goldVal)}</td></tr>
@@ -2091,63 +2079,111 @@ function buildPrintableReportHtml() {
     <tr><td>Sabit Varlıklar & Borsa / Fon</td><td class="r">${fm(otherVal)}</td></tr>
     <tr><td>+ Açık Alacaklarım</td><td class="r g">${fm(openRec)}</td></tr>
     <tr><td>− Kredi Kartı & Borçlarım</td><td class="r red">−${fm(totalDebts)}</td></tr>
-  </table>
+  </table></div>
 
   <h2>2. ${fmtMonthYear(ui.reportMonth || now)} Gelir / Gider & 30 Günlük Nakit Akışı</h2>
-  <table><tr><th>Özet</th><th class="r">Tutar</th></tr>
+  <div class="pr-tbl-wrap"><table><tr><th>Özet</th><th class="r">Tutar</th></tr>
     <tr><td>Seçili Ay Gelir</td><td class="r g">${fm(tot.income)}</td></tr>
     <tr><td>Seçili Ay Gider</td><td class="r red">${fm(tot.expense)}</td></tr>
     <tr><td>Seçili Ay Net Tasarruf</td><td class="r">${fm(tot.net)}</td></tr>
     <tr><td>Önümüzdeki 30 Gün Tahmini Kasa (Girecek ${fm(cf.inflow)} / Çıkacak ${fm(cf.outflow)})</td><td class="r"><strong>${fm(cf.projected)}</strong></td></tr>
-  </table>
+  </table></div>
 
   ${nwHist.length >= 2 ? `
     <h2>Aylık Servet Gelişimi</h2>
-    <table><tr><th>Ay</th><th class="r">Brüt Varlık</th><th class="r">Borçlar</th><th class="r">Net Servet</th></tr>
+    <div class="pr-tbl-wrap"><table><tr><th>Ay</th><th class="r">Brüt Varlık</th><th class="r">Borçlar</th><th class="r">Net Servet</th></tr>
     ${nwHist.map(h => `<tr><td>${esc(h.month)}</td><td class="r">${fm(h.grossAssets)}</td><td class="r red">${fm(h.totalDebts)}</td><td class="r"><strong>${fm(h.netWorth)}</strong></td></tr>`).join('')}
-    </table>` : ''}
+    </table></div>` : ''}
 
   ${state.deposits.filter(d => d.status !== 'closed').length ? `
     <h2>3. Aktif Vadeli Mevduatlar</h2>
-    <table><tr><th>Banka</th><th>Vade</th><th class="r">Ana Para</th><th class="r">Net Faiz</th><th class="r">Toplam</th></tr>
-    ${state.deposits.filter(d => d.status !== 'closed').map(dep => { const m = depositMetrics(dep); return `<tr><td>${esc(dep.bankName)}</td><td>${fmtDateShort(m.maturityDate)} (%${m.annualRate})</td><td class="r">${fm(m.principal)}</td><td class="r g">+${fm(m.netInterest)}</td><td class="r"><strong>${fm(m.maturityTotal)}</strong></td></tr>`; }).join('')}
-    </table>` : ''}
+    <div class="pr-tbl-wrap"><table><tr><th>Banka</th><th>Vade</th><th class="r">Ana Para</th><th class="r">Net Faiz</th><th class="r">Toplam</th></tr>
+    ${state.deposits.filter(d => d.status !== 'closed').map(dep => { const m = depositMetrics(dep); return `<tr><td>${esc(dep.bankName)}</td><td>${fmtDateShort(m.maturityDate)} (%${m.annualRate.toLocaleString('tr-TR')})</td><td class="r">${fm(m.principal)}</td><td class="r g">+${fm(m.netInterest)}</td><td class="r"><strong>${fm(m.maturityTotal)}</strong></td></tr>`; }).join('')}
+    </table></div>` : ''}
 
   ${state.rentals.length ? `
     <h2>4. Kira Gelirleri</h2>
-    <table><tr><th>Mülk</th><th>Tür / Gün</th><th class="r">Aylık Kira</th><th>Bu Ay</th></tr>
+    <div class="pr-tbl-wrap"><table><tr><th>Mülk</th><th>Tür / Gün</th><th class="r">Aylık Kira</th><th>Bu Ay</th></tr>
     ${state.rentals.map(r => `<tr><td>${esc(r.propertyName)}</td><td>${r.propertyType === 'commercial' ? 'İşyeri' : 'Konut'} • Ayın ${r.dueDay}'i</td><td class="r">${fm(r.amount)}</td><td>${isRentalPaidThisMonth(r) ? '✓ Tahsil Edildi' : 'Bekliyor'}</td></tr>`).join('')}
-    </table>` : ''}
+    </table></div>` : ''}
 
   ${state.debts.filter(d => !d.isSettled).length ? `
     <h2>5. Açık Borç & Alacaklar</h2>
-    <table><tr><th>Kişi</th><th>Tür</th><th>Vade</th><th class="r">Kalan</th></tr>
+    <div class="pr-tbl-wrap"><table><tr><th>Kişi</th><th>Tür</th><th>Vade</th><th class="r">Kalan</th></tr>
     ${state.debts.filter(d => !d.isSettled).map(d => `<tr><td>${esc(d.personName)}</td><td>${d.direction === 'payable' ? 'Borcum' : 'Alacağım'}</td><td>${d.dueDate ? fmtDateShort(d.dueDate) : '—'}</td><td class="r">${fm(debtRemaining(d))}</td></tr>`).join('')}
-    </table>` : ''}
+    </table></div>` : ''}
 
   ${goals.length ? `
     <h2>6. Birikim Hedefleri (Kumbara)</h2>
-    <table><tr><th>Hedef</th><th>Tarih</th><th class="r">Biriken</th><th class="r">Hedef</th><th class="r">İlerleme</th></tr>
+    <div class="pr-tbl-wrap"><table><tr><th>Hedef</th><th>Tarih</th><th class="r">Biriken</th><th class="r">Hedef</th><th class="r">İlerleme</th></tr>
     ${goals.map(g => { const pct = g.targetAmount > 0 ? Math.min(100, Math.round((g.savedAmount / g.targetAmount) * 100)) : 100; return `<tr><td>${esc(g.icon || '🏺')} ${esc(g.title)}</td><td>${g.deadline ? fmtDateShort(g.deadline) : '—'}</td><td class="r g">${fm(g.savedAmount)}</td><td class="r">${fm(g.targetAmount)}</td><td class="r"><strong>%${pct}</strong></td></tr>`; }).join('')}
-    </table>` : ''}
+    </table></div>` : ''}`;
+}
+
+function buildPrintableReportHtml() {
+  return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kasa Defterim — Finansal Özet (${todayISO()})</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#111827;max-width:760px;margin:18px auto;padding:0 14px;font-size:13px;line-height:1.45;}
+    h1{margin:0 0 4px;font-size:20px;color:#0f6b5b;} h2{margin:18px 0 8px;font-size:14px;border-bottom:2px solid #e5eae8;padding-bottom:4px;color:#0f6b5b;}
+    .pr-sub{color:#6b7280;font-size:12px;margin-bottom:14px;} .pr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0;}
+    @media(max-width:440px){.pr-grid{grid-template-columns:1fr;}}
+    .pr-box{border:1px solid #d1d5db;border-radius:10px;padding:9px 11px;background:#fafafa;} .pr-lbl{font-size:11px;color:#6b7280;} .pr-val{font-size:15px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .pr-tbl-wrap{width:100%;overflow-x:auto;} table{width:100%;border-collapse:collapse;margin-top:4px;font-size:12px;} th,td{border-bottom:1px solid #e5e7eb;padding:7px 6px;text-align:left;} th{background:#f3f4f6;font-size:11.5px;white-space:nowrap;}
+    .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;} .g{color:#16a34a;} .red{color:#dc2626;}
+    .print-bar{display:flex;gap:8px;margin-bottom:14px;} .print-btn{background:#0f6b5b;color:#fff;border:none;padding:9px 14px;border-radius:10px;font-weight:700;cursor:pointer;}
+    @media print{.print-bar{display:none;} body{margin:0;}}
+  </style></head><body>
+  <div class="print-bar"><button class="print-btn" onclick="window.print()">🖨️ PDF Olarak Kaydet / Yazdır</button></div>
+  ${buildPrintableReportBody()}
   </body></html>`;
 }
 
-function exportPrintableReport() {
+function closePrintableReport() {
+  const ov = document.getElementById('print-report-overlay');
+  if (ov) ov.classList.remove('open');
+  document.body.classList.remove('printing-report');
+}
+
+async function sharePrintableReport() {
   const htmlDoc = buildPrintableReportHtml();
+  const filename = 'kasa_defterim_rapor_' + todayISO() + '.html';
   try {
-    const win = window.open('', '_blank');
-    if (win) {
-      win.document.open();
-      win.document.write(htmlDoc);
-      win.document.close();
-      setTimeout(() => { try { win.print(); } catch (e) {} }, 350);
-      toast('Yazdırılabilir rapor açıldı — PDF olarak kaydedebilirsiniz.');
-      return;
+    if (typeof File !== 'undefined' && navigator.share) {
+      const file = new File([htmlDoc], filename, { type: 'text/html' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: 'Kasa Defterim Raporu (' + todayISO() + ')', files: [file] });
+        return;
+      }
     }
-  } catch (e) {}
-  downloadBlob('kasa_defterim_rapor_' + todayISO() + '.html', htmlDoc, 'text/html;charset=utf-8');
-  toast('Rapor indirildi — açıp iPhone Paylaş → Yazdır ile PDF kaydedebilirsiniz.');
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+  }
+  downloadBlob(filename, htmlDoc, 'text/html;charset=utf-8');
+  toast('Rapor dosyası indirildi.');
+}
+
+function exportPrintableReport() {
+  if (typeof closeModal === 'function') closeModal();
+  let ov = document.getElementById('print-report-overlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'print-report-overlay';
+    ov.className = 'print-overlay';
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = `
+    <div class="print-toolbar">
+      <button type="button" class="print-back-btn" onclick="closePrintableReport()">← Ana Sayfaya Dön</button>
+      <div class="row" style="gap:6px;">
+        <button type="button" class="chip" style="padding:7px 10px;" onclick="sharePrintableReport()">📤 Paylaş</button>
+        <button type="button" class="btn-primary" style="padding:8px 12px;" onclick="window.print()">🖨️ PDF / Yazdır</button>
+      </div>
+    </div>
+    <div class="print-body">${buildPrintableReportBody()}</div>`;
+  document.body.classList.add('printing-report');
+  ov.classList.add('open');
+  ov.scrollTop = 0;
 }
 
 // ============================================================================
