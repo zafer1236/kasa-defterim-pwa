@@ -299,12 +299,29 @@ function syncDepositDates(source) {
   updateDepositPreview();
 }
 
+function applyDecimalQuick(inputId, suffix, onUpdateFn) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  let v = String(el.value || '').trim().replace('.', ',');
+  if (!v) v = '0';
+  const base = v.split(',')[0].replace(/[^\d]/g, '') || '0';
+  el.value = suffix === ',' ? (v.includes(',') ? v : (base + ',')) : (base + suffix);
+  el.focus();
+  if (typeof el.setSelectionRange === 'function') {
+    const pos = el.value.length;
+    try { el.setSelectionRange(pos, pos); } catch (e) {}
+  }
+  if (typeof onUpdateFn === 'function') onUpdateFn();
+}
+
 function openDepositModal(editId) {
   const dep = editId ? state.deposits.find(x => x.id === editId) : null;
   const start = dep ? dep.startDate : todayISO();
   const days = dep ? dep.termDays : 32;
   const end = dep ? dep.maturityDate : addDaysISO(start, days);
   const tax = dep ? dep.taxRate : suggestStopajRate(days);
+  const defaultBank = state.accounts.find(a => a.type === 'bank') || state.accounts[0];
+  const selectedAccId = dep ? dep.accountId : (defaultBank ? defaultBank.id : '');
   showModal(`
     <form onsubmit="submitDeposit(event,'${dep ? dep.id : ''}')" class="col" style="gap:11px;">
       <div class="row-between">
@@ -317,51 +334,58 @@ function openDepositModal(editId) {
 
       <div>
         <label class="field-lbl">Banka Adı</label>
-        <input id="dep-bank" list="bank-list" required value="${esc(dep ? dep.bankName : '')}" placeholder="Örn: Ziraat Bankası, Garanti BBVA, Enpara" />
+        <input id="dep-bank" list="bank-list" required value="${esc(dep ? dep.bankName : '')}" placeholder="Örn: Yapı Kredi, Ziraat, Garanti BBVA" />
         <datalist id="bank-list">${BANK_SUGGESTIONS.map(b => `<option value="${b}"></option>`).join('')}</datalist>
       </div>
 
       <div>
         <label class="field-lbl">Hesap / Not Başlığı (isteğe bağlı)</label>
-        <input id="dep-title" value="${esc(dep ? dep.title : '')}" placeholder="Örn: 32 Günlük E-Mevduat, Hoş Geldin Faizi" />
+        <input id="dep-title" value="${esc(dep ? dep.title : '')}" placeholder="Örn: 35 Günlük E-Mevduat, Hoş Geldin Faizi" />
       </div>
 
       <div class="grid-2">
         <div>
           <label class="field-lbl">Ana Para (${state.settings.currency})</label>
-          <input id="dep-principal" required type="text" inputmode="decimal" value="${dep ? String(dep.principal).replace('.', ',') : ''}" placeholder="Örn: 250.000" style="font-size:17px;font-weight:800;" oninput="updateDepositPreview()" />
+          <input id="dep-principal" required type="text" inputmode="decimal" autocomplete="off" value="${dep ? String(dep.principal).replace('.', ',') : ''}" placeholder="Örn: 250.000" style="font-size:16px;font-weight:800;" oninput="updateDepositPreview()" />
         </div>
         <div>
           <label class="field-lbl">Yıllık Faiz Oranı (%)</label>
-          <input id="dep-rate" required type="text" inputmode="decimal" value="${dep ? String(dep.annualRate).replace('.', ',') : ''}" placeholder="Örn: 45" style="font-size:17px;font-weight:800;" oninput="updateDepositPreview()" />
+          <input id="dep-rate" required type="text" inputmode="decimal" autocomplete="off" value="${dep ? String(dep.annualRate).replace('.', ',') : ''}" placeholder="Örn: 37,50" style="font-size:16px;font-weight:800;" oninput="updateDepositPreview()" />
+          <div class="row" style="gap:4px;margin-top:5px;">
+            <button type="button" class="chip" style="padding:3px 7px;font-size:11px;" onclick="applyDecimalQuick('dep-rate',',',updateDepositPreview)">,</button>
+            <button type="button" class="chip" style="padding:3px 6px;font-size:11px;" onclick="applyDecimalQuick('dep-rate',',25',updateDepositPreview)">,25</button>
+            <button type="button" class="chip" style="padding:3px 6px;font-size:11px;" onclick="applyDecimalQuick('dep-rate',',50',updateDepositPreview)">,50</button>
+            <button type="button" class="chip" style="padding:3px 6px;font-size:11px;" onclick="applyDecimalQuick('dep-rate',',75',updateDepositPreview)">,75</button>
+          </div>
         </div>
       </div>
 
-      <div class="grid-3">
+      <div class="grid-2">
         <div>
-          <label class="field-lbl">Başlangıç</label>
+          <label class="field-lbl">Vade Başlangıç Tarihi</label>
           <input id="dep-start" type="date" value="${start}" onchange="syncDepositDates('start')" />
         </div>
+        <div>
+          <label class="field-lbl">Vade Bitiş Tarihi</label>
+          <input id="dep-end" type="date" value="${end}" onchange="syncDepositDates('end')" />
+        </div>
+      </div>
+
+      <div class="grid-2">
         <div>
           <label class="field-lbl">Vade (Gün)</label>
           <input id="dep-days" type="number" min="1" max="3650" value="${days}" oninput="syncDepositDates('days')" />
         </div>
         <div>
           <label class="field-lbl">Stopaj (%)</label>
-          <input id="dep-tax" type="text" inputmode="decimal" value="${String(tax).replace('.', ',')}" oninput="this.dataset.touched='1';updateDepositPreview()" />
+          <input id="dep-tax" type="text" inputmode="decimal" autocomplete="off" value="${String(tax).replace('.', ',')}" oninput="this.dataset.touched='1';updateDepositPreview()" />
         </div>
       </div>
       <div class="xs muted" style="margin-top:-6px;">Resmi TL Stopaj (10041 CB Kararı): ≤6 ay %17,5 • ≤1 yıl %15 • &gt;1 yıl %10 (DTH %25 • Altın %15)</div>
 
-      <div class="grid-2">
-        <div>
-          <label class="field-lbl">Vade Bitiş Tarihi</label>
-          <input id="dep-end" type="date" value="${end}" onchange="syncDepositDates('end')" />
-        </div>
-        <div>
-          <label class="field-lbl">Bağlı Hesap</label>
-          <select id="dep-acc">${state.accounts.map(a => `<option value="${a.id}" ${(dep ? dep.accountId : state.accounts[0]?.id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
-        </div>
+      <div>
+        <label class="field-lbl">Bağlı Hesap</label>
+        <select id="dep-acc">${state.accounts.map(a => `<option value="${a.id}" ${selectedAccId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
       </div>
 
       <div id="dep-preview" class="calc-preview"></div>

@@ -55,10 +55,15 @@ html, body {
 
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; padding: 0; }
 input, select, textarea {
-  font: inherit; width: 100%;
+  font: inherit; width: 100%; max-width: 100%; min-width: 0;
   background-color: var(--soft); color: var(--fg);
   border: 1px solid var(--card-bd);
   border-radius: 14px; padding: 10px 13px;
+}
+input[type="date"] {
+  -webkit-appearance: none; appearance: none;
+  display: block; width: 100%; max-width: 100%; min-width: 0;
+  padding: 10px 9px; font-size: 13px; line-height: 1.35;
 }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: #0f6b5b; padding: 0; flex-shrink: 0; }
 input[type="range"] { padding: 0; border: none; background: transparent; accent-color: #0f6b5b; }
@@ -151,6 +156,7 @@ html.theme-dark .btn-gold:not(.active) { color: #fbbf24; background: rgba(251,19
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.grid-2 > *, .grid-3 > *, .grid-4 > * { min-width: 0; }
 .row { display: flex; align-items: center; gap: 9px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .col { display: flex; flex-direction: column; gap: 6px; }
