@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'kasa_defterim_local_v1';
-const APP_VERSION = 'v5.9';
+const APP_VERSION = 'v6.0';
 const MONTHS_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const SHORT_MONTHS_TR = ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
 const ACCOUNT_TYPE_LABELS = { cash: 'Nakit Kasa', bank: 'Banka Hesabı', credit_card: 'Kredi Kartı', savings: 'Birikim / Altın' };
@@ -621,8 +621,9 @@ function processAutoRecurring() {
     while (r.active && r.nextDueDate <= today && guard < 12) {
       const nextPaid = hasInst ? (Number(r.paidInstallments) || 0) + 1 : 0;
       const instLabel = hasInst ? ` (${nextPaid}/${r.totalInstallments})` : '';
+      const safeAccId = accById(r.accountId) ? r.accountId : (state.accounts[0] && state.accounts[0].id);
       state.transactions.unshift({
-        id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null,
+        id: uid('tx'), type: r.type, amount: r.amount, accountId: safeAccId, toAccountId: null,
         categoryId: r.categoryId, title: r.title + instLabel,
         note: r.note ? ('Sabit kayıt • ' + r.note) : ('Sabit tekrarlayan (' + FREQ_LABELS[r.frequency] + ')'),
         date: r.nextDueDate
@@ -870,8 +871,8 @@ function collectUrgentAlerts() {
     alerts.push({
       key: `budget:${b.budget.id}:${ym}`,
       type: 'budget', id: b.budget.id,
-      title: `⚠️ Bütçe Aşıldı: ${b.label}`,
-      sub: `Harcanan: ${fmtMoney(b.spent)} / Limit: ${fmtMoney(b.limit)}`,
+      title: `⚠️ Bütçe Aşıldı: ${b.title}`,
+      sub: `Harcanan: ${fmtMoney(b.spent)} / Limit: ${fmtMoney(b.budget.limit)}`,
       amount: b.spent, dueDate: today, days: 0
     });
   }
@@ -1259,6 +1260,7 @@ function renderTxRow(tx, showDate) {
   const isInc = tx.type === 'income', isExp = tx.type === 'expense', isTrf = tx.type === 'transfer';
   const color = isInc ? '#16a34a' : isExp ? '#dc2626' : '#2563eb';
   const badgeColor = isTrf ? '#2563eb' : ((cat && cat.color) || color);
+  const isFutureBank = acc && acc.type !== 'credit_card' && tx.date && tx.date.slice(0, 10) > todayISO();
   const sub = isTrf
     ? ((acc ? acc.name : 'Hesap') + ' → ' + (toAcc ? toAcc.name : 'Hesap'))
     : ((cat ? cat.name : (isInc ? 'Gelir' : 'Gider')) + ' • ' + (acc ? acc.name : 'Hesap'));
@@ -1266,7 +1268,7 @@ function renderTxRow(tx, showDate) {
     <button class="tx-row" onclick="openTxModal('${tx.type}','${tx.id}')">
       <div class="tx-badge" style="background:${badgeColor}20;color:${badgeColor};">${isTrf ? '⇄' : isInc ? '↑' : '↓'}</div>
       <div class="grow">
-        <div class="tx-title truncate">${esc(tx.title)}${tx.hasReceipt ? ' <span title="Fiş fotoğrafı ekli" style="font-size:12px;">📷</span>' : ''}</div>
+        <div class="tx-title truncate">${esc(tx.title)}${tx.hasReceipt ? ' <span title="Fiş fotoğrafı ekli" style="font-size:12px;">📷</span>' : ''}${isFutureBank ? ' <span class="badge-pill" style="background:rgba(37,99,235,0.12);color:#2563eb;font-size:10px;vertical-align:middle;">🗓️ İleri</span>' : ''}</div>
         <div class="xs muted truncate">${esc(sub)}${showDate ? ' • ' + fmtDateShort(tx.date) : ''}</div>
         ${tx.note ? `<div class="xs muted truncate" style="font-style:italic;opacity:.8;">${esc(tx.note)}</div>` : ''}
       </div>
@@ -1285,10 +1287,10 @@ function renderHome() {
   const otherSum = typeof otherAssetsSummary === 'function' ? otherAssetsSummary() : { count: 0, totalValue: 0 };
   const rentSum = typeof rentalSummary === 'function' ? rentalSummary() : { count: 0, monthlyTotal: 0, collected: 0, remaining: 0, pendingCount: 0 };
   const goalSum = typeof goalsSummary === 'function' ? goalsSummary() : { count: 0, totalSaved: 0, totalTarget: 0, pct: 0 };
-  const totalWealth = net + goldSum.totalValue + fxSum.totalValue + depSum.totalPrincipal + otherSum.totalValue;
+  const snap = computeRealNetWorthSnapshot();
   const hasInvestments = state.goldItems.length > 0 || state.fxItems.length > 0 || depSum.count > 0 || otherSum.count > 0;
-  const openPay = state.debts.filter(d => !d.isSettled && d.direction === 'payable').reduce((s, d) => s + debtRemaining(d), 0);
-  const openRec = state.debts.filter(d => !d.isSettled && d.direction === 'receivable').reduce((s, d) => s + debtRemaining(d), 0);
+  const openPay = snap.openPay;
+  const openRec = snap.openRec;
   const notifData = collectAllNotifications();
   const allAlerts = notifData.unread;
   const alertBuds = budgetStatuses(now).filter(b => b.isExceeded || b.isWarning);
@@ -1318,7 +1320,7 @@ function renderHome() {
         <span class="hero-pill">${fmtMonthYear(now)}</span>
       </div>
       <div class="hero-amount">${fmtMoney(net)}</div>
-      ${hasInvestments ? `<div class="xs" style="opacity:.93;margin-top:-6px;">Toplam Varlık: <strong>${fmtMoney(totalWealth)}</strong>${depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : ''}</div>` : ''}
+      ${hasInvestments ? `<div class="xs" style="opacity:.94;margin-top:-6px;">Brüt Varlık: <strong>${fmtMoney(snap.grossAssets)}</strong>${(snap.totalDebts > 0 || snap.openRec > 0) ? ` • Net Servet: <strong>${fmtMoney(snap.realNetWorth)}</strong>` : (depSum.totalNetInterest > 0 ? ` • Faiz: +${fmtMoney(depSum.totalNetInterest)}` : '')}</div>` : ''}
       <div class="hero-stats">
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gelir</div><div class="hero-stat-val" style="color:#86efac;">${fmtMoney(tot.income)}</div></div>
         <div class="hero-stat"><div class="hero-stat-lbl">Bu Ay Gider</div><div class="hero-stat-val" style="color:#fca5a5;">${fmtMoney(tot.expense)}</div></div>
@@ -2817,7 +2819,13 @@ function deleteAccount(id, confirmed) {
   if (state.accounts.length <= 1) return;
   if (!confirmed) return openConfirmModal('Hesabı Sil', 'Bu hesap ve bağlı işlemleri kalıcı olarak silinecek. Emin misiniz?', () => deleteAccount(id, true));
   state.accounts = state.accounts.filter(a => a.id !== id);
+  const fallbackId = (state.accounts[0] && state.accounts[0].id) || '';
   state.transactions = state.transactions.filter(t => t.accountId !== id && t.toAccountId !== id);
+  for (const dep of (state.deposits || [])) { if (dep.accountId === id) dep.accountId = fallbackId; }
+  for (const r of (state.rentals || [])) { if (r.accountId === id) r.accountId = fallbackId; }
+  for (const r of (state.recurring || [])) { if (r.accountId === id) r.accountId = fallbackId; }
+  for (const g of (state.goals || [])) { if (g.accountId === id) g.accountId = ''; }
+  for (const tp of (state.templates || [])) { if (tp.accountId === id) tp.accountId = fallbackId; }
   saveState(); closeModal(); render(); toast('Hesap silindi.');
 }
 function openCardPayModal(cardId) {
@@ -2926,8 +2934,11 @@ function openDebtPayModal(debtId) {
       <div class="xs muted">Kalan: <strong>${fmtMoney(rem, { forceShow: true })}</strong></div>
       <div><label class="field-lbl">Tutar (kısmi veya tam)</label><input id="dp-amount" required type="text" inputmode="decimal" value="${rem.toFixed(2).replace('.', ',')}" style="font-size:18px;font-weight:800;" /></div>
       <label class="row xs bold"><input id="dp-reflect" type="checkbox" checked /> ${isPay ? 'Kasadan gider olarak düş' : 'Kasaya gelir olarak ekle'}</label>
-      <div><label class="field-lbl">İlgili Hesap / Kasa</label><select id="dp-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
-      <div><label class="field-lbl">Not</label><input id="dp-note" placeholder="Örn: 1. taksit" /></div>
+      <div><label class="field-lbl">İlgili Hesap / Kasa</label><select id="dp-acc">${state.accounts.map(a => `<option value="${a.id}">${esc(accountDisplayName(a))} (${fmtMoney(accountBalance(a.id), { forceShow: true })})</option>`).join('')}</select></div>
+      <div class="grid-2">
+        <div><label class="field-lbl">Tarih</label><input id="dp-date" type="date" value="${todayISO()}" /></div>
+        <div><label class="field-lbl">Not</label><input id="dp-note" placeholder="Örn: 1. taksit" /></div>
+      </div>
       <button type="submit" class="btn-primary full">Kaydet</button>
     </form>`);
 }
@@ -2938,6 +2949,8 @@ function submitDebtPay(e, debtId) {
   if (!amount || amount <= 0) return toast('Geçerli tutar girin.');
   const reflect = document.getElementById('dp-reflect').checked;
   const accountId = document.getElementById('dp-acc').value;
+  const dateEl = document.getElementById('dp-date');
+  const payDate = (dateEl && dateEl.value) ? dateEl.value : todayISO();
   const note = document.getElementById('dp-note').value.trim();
   const isPay = d.direction === 'payable';
   let txId = null;
@@ -2947,11 +2960,11 @@ function submitDebtPay(e, debtId) {
       id: txId, type: isPay ? 'expense' : 'income', amount, accountId, toAccountId: null,
       categoryId: isPay ? 'c_debt_pay' : 'c_collect',
       title: (isPay ? 'Borç Ödemesi: ' : 'Alacak Tahsilatı: ') + d.personName,
-      note: note || d.note || '', date: todayISO()
+      note: note || d.note || '', date: payDate
     });
   }
   d.payments = d.payments || [];
-  d.payments.unshift({ id: uid('dp'), amount, date: todayISO(), accountId: reflect ? accountId : null, txId, note });
+  d.payments.unshift({ id: uid('dp'), amount, date: payDate, accountId: reflect ? accountId : null, txId, note });
   d.paidAmount = (d.paidAmount || 0) + amount;
   d.isSettled = (d.totalAmount - d.paidAmount) <= 0.005;
   saveState(); closeModal(); render(); toast(isPay ? 'Ödeme işlendi.' : 'Tahsilat işlendi.');
@@ -3065,8 +3078,9 @@ function executeRecurring(id) {
   const hasInst = Number(r.totalInstallments) > 0;
   const nextPaid = hasInst ? (Number(r.paidInstallments) || 0) + 1 : 0;
   const instLabel = hasInst ? ` (${nextPaid}/${r.totalInstallments})` : '';
+  const safeAccId = accById(r.accountId) ? r.accountId : (state.accounts[0] && state.accounts[0].id);
   state.transactions.unshift({
-    id: uid('tx'), type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: null,
+    id: uid('tx'), type: r.type, amount: r.amount, accountId: safeAccId, toAccountId: null,
     categoryId: r.categoryId, title: r.title + instLabel,
     note: 'Planlı kayıt (' + FREQ_LABELS[r.frequency] + ')', date: todayISO()
   });

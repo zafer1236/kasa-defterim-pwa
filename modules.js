@@ -428,13 +428,13 @@ function submitDeposit(e, editId) {
   }
 
   const prev = editId ? state.deposits.find(x => x.id === editId) : null;
-  const obj = {
+  const obj = Object.assign({}, prev || {}, {
     id: editId || uid('dep'),
     bankName, title, principal, annualRate, taxRate,
     startDate, termDays, maturityDate, accountId,
     status: prev ? prev.status : 'active',
     remindDays, note
-  };
+  });
 
   if (editId) {
     const i = state.deposits.findIndex(x => x.id === editId);
@@ -759,7 +759,8 @@ function submitRental(e, editId) {
   const obj = {
     id: editId || uid('rent'), propertyType, propertyName, tenantName, amount, dueDay, accountId, increaseMonth,
     paidMonths: prev && Array.isArray(prev.paidMonths) ? prev.paidMonths : [],
-    remindDays, active: true, note
+    lastTxByMonth: prev && prev.lastTxByMonth ? Object.assign({}, prev.lastTxByMonth) : {},
+    remindDays, active: prev ? (prev.active !== false) : true, note
   };
   if (editId) { const i = state.rentals.findIndex(x => x.id === editId); if (i >= 0) state.rentals[i] = obj; }
   else state.rentals.unshift(obj);
@@ -781,8 +782,9 @@ function collectRentalThisMonth(id) {
   const txId = uid('tx');
   r.lastTxByMonth = r.lastTxByMonth || {};
   r.lastTxByMonth[key] = txId;
+  const safeAccId = accById(r.accountId) ? r.accountId : (state.accounts[0] && state.accounts[0].id);
   state.transactions.unshift({
-    id: txId, type: 'income', amount: r.amount, accountId: r.accountId || state.accounts[0]?.id,
+    id: txId, type: 'income', amount: r.amount, accountId: safeAccId,
     toAccountId: null, categoryId: 'c_rent_in',
     title: 'Kira Geliri: ' + r.propertyName,
     note: r.tenantName ? ('Kiracı: ' + r.tenantName) : '',
@@ -1693,8 +1695,9 @@ function toggleRentalMonth(rentId, monthKey) {
   r.lastTxByMonth = r.lastTxByMonth || {};
   r.lastTxByMonth[monthKey] = txId;
   const txDate = rentalDueISOForMonth(r.dueDay, yy, (mm || 1) - 1);
+  const safeAccId = accById(r.accountId) ? r.accountId : (state.accounts[0] && state.accounts[0].id);
   state.transactions.unshift({
-    id: txId, type: 'income', amount: r.amount, accountId: r.accountId || state.accounts[0]?.id,
+    id: txId, type: 'income', amount: r.amount, accountId: safeAccId,
     toAccountId: null, categoryId: 'c_rent_in',
     title: 'Kira Geliri: ' + r.propertyName,
     note: monthLabel + (r.tenantName ? (' • Kiracı: ' + r.tenantName) : ''),
@@ -1771,6 +1774,20 @@ function compute30DayCashflow() {
       if (diff !== null && diff <= 30) {
         outflows.push({ label: '💳 Kart Ekstresi: ' + a.name, amount: Math.abs(bal), date: due });
       }
+    }
+  }
+
+  // 6. Future-dated bank/cash transactions (e.g. installments) within next 30 days
+  for (const tx of state.transactions) {
+    if (!tx.date || tx.type === 'transfer') continue;
+    const acc = accById(tx.accountId);
+    if (!acc || acc.type === 'credit_card') continue;
+    const diff = daysUntil(tx.date);
+    if (diff !== null && diff > 0 && diff <= 30) {
+      const amt = Number(tx.amount) || 0;
+      if (amt <= 0) continue;
+      if (tx.type === 'income') inflows.push({ label: '🗓️ ' + tx.title, amount: amt, date: tx.date.slice(0, 10) });
+      else if (tx.type === 'expense') outflows.push({ label: '🗓️ ' + tx.title, amount: amt, date: tx.date.slice(0, 10) });
     }
   }
 
@@ -2095,10 +2112,22 @@ function buildPrintableReportBody() {
     ${nwHist.map(h => `<tr><td>${esc(h.month)}</td><td class="r">${fm(h.grossAssets)}</td><td class="r red">${fm(h.totalDebts)}</td><td class="r"><strong>${fm(h.netWorth)}</strong></td></tr>`).join('')}
     </table></div>` : ''}
 
+  ${state.accounts.length ? `
+    <h2>Banka & Kasa Hesapları</h2>
+    <div class="pr-tbl-wrap"><table><tr><th>Hesap / Banka</th><th>Tür</th><th class="r">Bakiye</th></tr>
+    ${state.accounts.map(a => { const bal = accountBalance(a.id); return `<tr><td>${esc(accountDisplayName(a))}</td><td>${esc(ACCOUNT_TYPE_LABELS[a.type] || 'Hesap')}</td><td class="r ${bal < 0 ? 'red' : ''}"><strong>${fm(bal)}</strong></td></tr>`; }).join('')}
+    </table></div>` : ''}
+
   ${state.deposits.filter(d => d.status !== 'closed').length ? `
     <h2>3. Aktif Vadeli Mevduatlar</h2>
     <div class="pr-tbl-wrap"><table><tr><th>Banka</th><th>Vade</th><th class="r">Ana Para</th><th class="r">Net Faiz</th><th class="r">Toplam</th></tr>
     ${state.deposits.filter(d => d.status !== 'closed').map(dep => { const m = depositMetrics(dep); return `<tr><td>${esc(dep.bankName)}</td><td>${fmtDateShort(m.maturityDate)} (%${m.annualRate.toLocaleString('tr-TR')})</td><td class="r">${fm(m.principal)}</td><td class="r g">+${fm(m.netInterest)}</td><td class="r"><strong>${fm(m.maturityTotal)}</strong></td></tr>`; }).join('')}
+    </table></div>` : ''}
+
+  ${state.otherAssets.length ? `
+    <h2>Sabit Varlıklar & Borsa / Fon</h2>
+    <div class="pr-tbl-wrap"><table><tr><th>Varlık</th><th>Kategori</th><th class="r">Güncel Değer</th></tr>
+    ${state.otherAssets.map(it => { const k = OTHER_ASSET_KINDS[it.category] || OTHER_ASSET_KINDS.other; return `<tr><td>${esc(it.title)}</td><td>${esc(k.label)}</td><td class="r"><strong>${fm(otherAssetValue(it))}</strong></td></tr>`; }).join('')}
     </table></div>` : ''}
 
   ${state.rentals.length ? `
